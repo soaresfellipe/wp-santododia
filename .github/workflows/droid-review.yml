@@ -59,7 +59,7 @@ jobs:
       # Flash max (candidatos + validador). A CLI 1.38.0 é necessária porque a
       # versão anterior não conhece o id mistral-5-flash e cai no modelo padrão.
       - name: Revisão de código (Droid)
-        uses: Factory-AI/droid-action@260eac443df653198ed70e9ea9d32980cfabde23 # v13
+        uses: Factory-AI/droid-action@035954f0d86a72304d87a75a8625aa34699e1274 # v14
         with:
           factory_api_key: ${{ secrets.FACTORY_API_KEY }}
           # Usa o binário verificado acima em vez do instalador curl | sh da action.
@@ -74,7 +74,7 @@ jobs:
 
       - name: Revisão de segurança (Droid, Mistral 5 Flash max)
         if: ${{ !cancelled() }}
-        uses: Factory-AI/droid-action@260eac443df653198ed70e9ea9d32980cfabde23 # v13
+        uses: Factory-AI/droid-action@035954f0d86a72304d87a75a8625aa34699e1274 # v14
         with:
           factory_api_key: ${{ secrets.FACTORY_API_KEY }}
           # Usa o binário verificado acima em vez do instalador curl | sh da action.
