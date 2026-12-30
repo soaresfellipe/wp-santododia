@@ -4,7 +4,7 @@ name: Regras Mecanicas (PLANOIA-18)
 # nao publicam e falham fechado quando falta item ou dado.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
 
 permissions:
   contents: read
@@ -15,7 +15,7 @@ jobs:
     name: regra-trailer-droid
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Caso de teste vermelho/verde
         run: python3 .github/scripts/test_regras.py trailer
       - name: Avaliar trailer Co-authored-by do Droid
@@ -29,7 +29,7 @@ jobs:
     name: regra-aceite-card
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Caso de teste vermelho/verde
         run: python3 .github/scripts/test_regras.py aceite
       - name: Avaliar criterio de aceite no card
@@ -43,7 +43,7 @@ jobs:
     name: regra-fechamento
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Caso de teste vermelho/verde
         run: python3 .github/scripts/test_regras.py fechamento
       - name: Avaliar registro Saiu/Quebrou/Tempo/Custo/Fonte

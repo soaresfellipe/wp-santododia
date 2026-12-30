@@ -42,10 +42,11 @@ def check_aceite(body, cfg):
     has_card = re.search(cfg["card_url_pattern"], body) or re.search(cfg["card_id_pattern"], body)
     if not has_card:
         errors.append("PR sem card do Orbit vinculado (URL ou identificador)")
-    pat = re.compile(cfg["acceptance_field_pattern"])
     ok = False
-    for m in pat.finditer(body):
-        if (m.group(1) or "").strip():
+    for line in body.splitlines():
+        plain = line.replace("*", "")
+        m = re.match(r"(?i)^\s*crit[ée]rio de aceite\s*:\s*(.+?)\s*$", plain)
+        if m and m.group(1).strip():
             ok = True
             break
     if not ok:
@@ -55,22 +56,29 @@ def check_aceite(body, cfg):
 
 def check_fechamento(body, cfg, extra=""):
     errors = []
-    body = body or ""
-    extra = extra or ""
-    combined = body + "\n" + extra
+    combined = (body or "") + "\n" + (extra or "")
     closing = re.search(cfg["closing_pattern"], combined)
     if not closing:
         return []
-    for field in cfg["closing_fields"]:
-        # aceita "- Campo: texto", "Campo: texto" ou "**Campo:** texto" no PR ou em comentário
-        pat = re.compile(
-            r"(?im)^\s*(?:[-*]\s*)?(?:\*\*)?"
-            + re.escape(field)
-            + r"(?:\*\*)?\s*:\s*(.+?)\s*$"
-        )
-        m = pat.search(combined)
-        if not m or not m.group(1).strip():
-            errors.append(f"registro de fechamento sem campo {field} preenchido")
+    blocks = re.split(r"\n\s*\n", combined)
+    best_missing = list(cfg["closing_fields"])
+    for block in blocks:
+        missing = []
+        for field in cfg["closing_fields"]:
+            pat = re.compile(
+                r"(?im)^\s*(?:[-*]\s*)?(?:\*\*)?"
+                + re.escape(field)
+                + r"(?:\*\*)?\s*:\s*(.+?)\s*$"
+            )
+            m = pat.search(block)
+            if not m or not m.group(1).strip() or m.group(1).strip().strip("*").strip() == "":
+                missing.append(field)
+        if len(missing) < len(best_missing):
+            best_missing = missing
+        if not missing:
+            return []
+    for field in best_missing:
+        errors.append(f"registro de fechamento sem campo {field} preenchido no mesmo bloco")
     return errors
 
 
@@ -129,7 +137,7 @@ def run(rule, cfg):
         repo = os.environ["GITHUB_REPOSITORY"]
         number = os.environ["PR_NUMBER"]
         comments = gh_paginated(f"/repos/{repo}/issues/{number}/comments")
-        extra = "\n".join((c.get("body") or "") for c in comments) if isinstance(comments, list) else ""
+        extra = "\n\n".join((c.get("body") or "") for c in comments) if isinstance(comments, list) else ""
         return check_fechamento(fetch_pr().get("body", ""), cfg, extra)
     raise SystemExit(f"regra desconhecida: {rule}")
 
