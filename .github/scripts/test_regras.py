@@ -92,6 +92,36 @@ class AceiteTests(unittest.TestCase):
         body = self.CARD + "Critério de aceite: espelho no PR\n"
         self.assertTrue(regras.check_aceite(body, CFG, card_text=""))
 
+    def test_orbit_obrigatorio_sem_token_falha_fechado_mesmo_com_espelho(self):
+        cfg = dict(CFG, orbit_required=True)
+        body = self.CARD + "Critério de aceite: espelho no PR\n"
+        errs = regras.evaluate_aceite(body, cfg, "", lambda c, t, i: "x")
+        self.assertTrue(any("ORBIT_READ_TOKEN ausente" in e for e in errs))
+
+    def test_orbit_obrigatorio_criterio_so_no_pr_e_ausente_no_orbit_falha(self):
+        cfg = dict(CFG, orbit_required=True)
+        body = self.CARD + "Critério de aceite: só no PR\n"
+        errs = regras.evaluate_aceite(body, cfg, "tok", lambda c, t, i: "")
+        self.assertTrue(any("card do Orbit" in e for e in errs))
+
+    def test_orbit_obrigatorio_criterio_no_orbit_sucesso(self):
+        cfg = dict(CFG, orbit_required=True)
+        body = self.CARD + "sem espelho\n"
+        errs = regras.evaluate_aceite(body, cfg, "tok", lambda c, t, i: "critério vindo do card")
+        self.assertEqual(errs, [])
+
+    def test_orbit_obrigatorio_erro_de_leitura_falha_fechado(self):
+        cfg = dict(CFG, orbit_required=True)
+        def boom(c, t, i):
+            raise RuntimeError("HTTP 500")
+        errs = regras.evaluate_aceite(self.CARD, cfg, "tok", boom)
+        self.assertTrue(any("falha ao ler o card no Orbit" in e for e in errs))
+
+    def test_repo_sem_integracao_usa_espelho(self):
+        cfg = dict(CFG, orbit_required=False)
+        body = self.CARD + "Critério de aceite: espelho no PR\n"
+        self.assertEqual(regras.evaluate_aceite(body, cfg, "", lambda c, t, i: ""), [])
+
     def test_acceptance_text_do_card(self):
         task = {"description": "## Critério de aceite\n- o check falha quando falta o item.\n\nOutra seção"}
         self.assertEqual(orbit_client.acceptance_text(task), "o check falha quando falta o item.")

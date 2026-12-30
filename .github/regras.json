@@ -13,5 +13,6 @@
   ],
   "orbit_base_url": "https://orbit.amicatek.app",
   "orbit_workspace_id": "01a231cb-ea97-721d-b9b2-e83e597f7034",
-  "orbit_project_id": "01a28fb4-9c24-7161-bcd2-d4a2fc230f24"
+  "orbit_project_id": "01a28fb4-9c24-7161-bcd2-d4a2fc230f24",
+  "orbit_required": true
 }

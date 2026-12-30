@@ -183,28 +183,54 @@ def fetch_commits():
     } for c in raw]
 
 
-def run(rule, cfg):
-    if rule == "trailer":
-        return check_trailer(fetch_commits(), cfg)
-    if rule == "aceite":
-        body = fetch_pr().get("body", "")
-        token = os.environ.get("ORBIT_READ_TOKEN", "")
+def _read_orbit_acceptance(cfg, token, card_id):
+    return orbit_client.read_acceptance(
+        cfg.get("orbit_base_url", "https://orbit.amicatek.app"),
+        token,
+        cfg["orbit_workspace_id"],
+        cfg["orbit_project_id"],
+        card_id,
+    )
+
+
+def evaluate_aceite(body, cfg, token, read_acceptance):
+    """Regra de aceite com fonte definida pela config.
+
+    Com orbit_required=true, o card no Orbit e a unica fonte: sem credencial
+    falha fechado (nao usa o espelho do PR). Sem orbit_required, mantem o
+    comportamento dos repos sem integracao (espelho no PR; se houver token,
+    le o Orbit).
+    """
+    if cfg.get("orbit_required"):
         if not token:
-            return check_aceite(body, cfg)
+            return ["ORBIT_READ_TOKEN ausente: este repo exige leitura do card no Orbit (orbit_required)"]
         card_id = extract_card_id(body, cfg)
         if not card_id:
             return ["PR sem URL do card do Orbit (necessária para leitura no Orbit)"]
         try:
-            card_text = orbit_client.read_acceptance(
-                cfg.get("orbit_base_url", "https://orbit.amicatek.app"),
-                token,
-                cfg["orbit_workspace_id"],
-                cfg["orbit_project_id"],
-                card_id,
-            )
+            card_text = read_acceptance(cfg, token, card_id)
         except Exception as e:  # falha fechada: sem leitura confiável do card, reprova
             return [f"falha ao ler o card no Orbit: {e}"]
         return check_aceite(body, cfg, card_text=card_text)
+    if not token:
+        return check_aceite(body, cfg)
+    card_id = extract_card_id(body, cfg)
+    if not card_id:
+        return ["PR sem URL do card do Orbit (necessária para leitura no Orbit)"]
+    try:
+        card_text = read_acceptance(cfg, token, card_id)
+    except Exception as e:
+        return [f"falha ao ler o card no Orbit: {e}"]
+    return check_aceite(body, cfg, card_text=card_text)
+
+
+def run(rule, cfg):
+    if rule == "trailer":
+        return check_trailer(fetch_commits(), cfg)
+    if rule == "aceite":
+        return evaluate_aceite(fetch_pr().get("body", ""), cfg,
+                               os.environ.get("ORBIT_READ_TOKEN", ""),
+                               _read_orbit_acceptance)
     if rule == "fechamento":
         repo = os.environ["GITHUB_REPOSITORY"]
         number = os.environ["PR_NUMBER"]
