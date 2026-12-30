@@ -1,0 +1,124 @@
+name: CI Gate
+
+# Deterministic aggregator required by branch protection. It reads the
+# expected checks from .github/ci-gate.json on the base branch and fails
+# closed if an applicable check is missing, cancelled, timed out or failed.
+# It does not run tests or call Droid; droid-review keeps its own triggers.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  checks: read
+  actions: read
+  pull-requests: read
+
+jobs:
+  gate:
+    name: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - name: Evaluate applicable checks
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const pr = context.payload.pull_request;
+            const sha = pr.head.sha;
+            const baseSha = pr.base.sha;
+
+            async function readConfig(ref) {
+              try {
+                const { data } = await github.rest.repos.getContent({
+                  owner, repo, path: '.github/ci-gate.json', ref,
+                });
+                if (Array.isArray(data) || !data.content) return null;
+                return JSON.parse(Buffer.from(data.content, 'base64').toString('utf8'));
+              } catch (e) {
+                if (e.status === 404) return null;
+                throw e;
+              }
+            }
+
+            let cfg = await readConfig(baseSha);
+            if (!cfg) {
+              core.warning('ci-gate.json ausente na base; usando a cópia do PR apenas no bootstrap');
+              cfg = await readConfig(sha);
+            }
+            if (!cfg || !Array.isArray(cfg.checks) || cfg.checks.length === 0) {
+              core.setFailed('ci-gate.json ausente ou sem checks; gate falha fechado');
+              return;
+            }
+
+            const timeoutMs = (Number(cfg.timeout_minutes) || 45) * 60 * 1000;
+            const pollMs = (Number(cfg.poll_seconds) || 15) * 1000;
+            const started = Date.now();
+            let last = '';
+
+            while (true) {
+              const runs = await github.paginate(github.rest.checks.listForRef, {
+                owner, repo, ref: sha, per_page: 100, filter: 'all',
+              });
+              const latest = new Map();
+              for (const run of runs) {
+                const prev = latest.get(run.name);
+                if (!prev || run.id > prev.id) latest.set(run.name, run);
+              }
+
+              const states = [];
+              let pending = false;
+              let failed = false;
+
+              for (const exp of cfg.checks) {
+                const name = exp.name;
+                const optional = exp.optional === true;
+                const allowSkipped = exp.allow_skipped === true;
+                const run = latest.get(name);
+
+                if (!run) {
+                  if (optional) {
+                    states.push(`${name}: optional ausente (ok)`);
+                  } else {
+                    states.push(`${name}: AUSENTE`);
+                    pending = true;
+                  }
+                  continue;
+                }
+                if (run.status !== 'completed') {
+                  states.push(`${name}: ${run.status}`);
+                  pending = true;
+                  continue;
+                }
+                const conclusion = run.conclusion;
+                if (conclusion === 'success') {
+                  states.push(`${name}: success`);
+                } else if (conclusion === 'skipped' && allowSkipped) {
+                  states.push(`${name}: skipped (permitido)`);
+                } else {
+                  states.push(`${name}: ${conclusion} (FALHA)`);
+                  failed = true;
+                }
+              }
+
+              const summary = states.join(' | ');
+              if (summary !== last) {
+                core.info(summary);
+                last = summary;
+              }
+              if (failed) {
+                core.setFailed(`Gate reprovado: ${summary}`);
+                return;
+              }
+              if (!pending) {
+                core.info(`Gate aprovado: ${summary}`);
+                return;
+              }
+              if (Date.now() - started > timeoutMs) {
+                core.setFailed(`Gate estourou ${Math.round(timeoutMs / 60000)} min: ${summary}`);
+                return;
+              }
+              await new Promise((resolve) => setTimeout(resolve, pollMs));
+            }
