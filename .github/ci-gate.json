@@ -1,0 +1,38 @@
+{
+  "checks": [
+    {
+      "name": "test (7.4)",
+      "required": true
+    },
+    {
+      "name": "test (8.2)",
+      "required": true
+    },
+    {
+      "name": "test (8.4)",
+      "required": true
+    },
+    {
+      "name": "gitleaks",
+      "required": true
+    },
+    {
+      "name": "integration (7.4)",
+      "required": true
+    },
+    {
+      "name": "integration (8.4)",
+      "required": true
+    },
+    {
+      "name": "Semgrep OSS",
+      "required": true
+    },
+    {
+      "name": "semgrep",
+      "required": true
+    }
+  ],
+  "timeout_minutes": 45,
+  "poll_seconds": 15
+}
