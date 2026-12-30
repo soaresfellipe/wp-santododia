@@ -28,9 +28,19 @@ class TrailerTests(unittest.TestCase):
                     "message": f"fix: algo\n\n{TRAILER} invalido"}]
         self.assertTrue(regras.check_trailer(commits, CFG))
 
+    def test_vermelho_trailer_em_paragrafo_anterior(self):
+        commits = [{"sha": "abc", "author_name": DROID, "author_email": DROID_EMAIL,
+                    "message": f"fix: algo\n\n{TRAILER}\n\nCorpo normal depois do trailer."}]
+        self.assertTrue(regras.check_trailer(commits, CFG))
+
     def test_verde_droid_com_trailer_real(self):
         commits = [{"sha": "abc", "author_name": DROID, "author_email": DROID_EMAIL,
                     "message": f"fix: algo\n\n{TRAILER}"}]
+        self.assertEqual(regras.check_trailer(commits, CFG), [])
+
+    def test_verde_trailer_com_outros_trailers(self):
+        commits = [{"sha": "abc", "author_name": DROID, "author_email": DROID_EMAIL,
+                    "message": f"fix: algo\n\nSigned-off-by: Ana <ana@amicatek.com>\n{TRAILER}"}]
         self.assertEqual(regras.check_trailer(commits, CFG), [])
 
     def test_verde_humano_sem_trailer(self):
@@ -59,6 +69,14 @@ class AceiteTests(unittest.TestCase):
         body = self.CARD + "**Critério de aceite:** texto preenchido\n"
         self.assertEqual(regras.check_aceite(body, CFG), [])
 
+    def test_verde_aceite_multilinha(self):
+        body = self.CARD + "Critério de aceite:\n- o check falha quando falta o item.\n"
+        self.assertEqual(regras.check_aceite(body, CFG), [])
+
+    def test_verde_aceite_multilinha_com_linha_em_branco(self):
+        body = self.CARD + "Critério de aceite:\n\n- o check falha quando falta o item.\n"
+        self.assertEqual(regras.check_aceite(body, CFG), [])
+
 
 class FechamentoTests(unittest.TestCase):
     BASE = "Fecha PLANOIA-18\n"
@@ -72,6 +90,14 @@ class FechamentoTests(unittest.TestCase):
         extra = "Custo: não medido\n"
         self.assertTrue(regras.check_fechamento(body, CFG, extra))
 
+    def test_vermelho_custo_vazio_nao_consome_proxima_linha(self):
+        body = self.BASE + "Saiu: x\nQuebrou: nada\nTempo: 1 min\nCusto:\nFonte: teste\n"
+        self.assertTrue(regras.check_fechamento(body, CFG))
+
+    def test_vermelho_campo_em_negrito_vazio(self):
+        body = self.BASE + "Saiu: x\nQuebrou: nada\nTempo: 1 min\n**Custo:**   \nFonte: teste\n"
+        self.assertTrue(regras.check_fechamento(body, CFG))
+
     def test_verde_cinco_campos(self):
         body = self.BASE + ("Saiu: x\nQuebrou: nada\nTempo: 1 min\n"
                             "Custo: não medido\nFonte: teste\n")
@@ -84,6 +110,14 @@ class FechamentoTests(unittest.TestCase):
 
     def test_verde_sem_fechamento(self):
         self.assertEqual(regras.check_fechamento("Card: PLANOIA-18\n", CFG), [])
+
+    def test_verde_keyword_sem_alvo_nao_ativa_fechamento(self):
+        self.assertEqual(regras.check_fechamento("Fixes the regression\n\nSaiu: x\n", CFG), [])
+
+    def test_verde_fecha_com_referencia(self):
+        body = "Fecha #12\n" + ("Saiu: x\nQuebrou: nada\nTempo: 1 min\n"
+                                "Custo: não medido\nFonte: teste\n")
+        self.assertEqual(regras.check_fechamento(body, CFG), [])
 
 
 if __name__ == "__main__":

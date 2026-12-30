@@ -31,6 +31,18 @@
     {
       "name": "semgrep",
       "required": true
+    },
+    {
+      "name": "regra-trailer-droid",
+      "required": true
+    },
+    {
+      "name": "regra-aceite-card",
+      "required": true
+    },
+    {
+      "name": "regra-fechamento",
+      "required": true
     }
   ],
   "timeout_minutes": 45,

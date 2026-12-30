@@ -13,24 +13,51 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CONFIG_PATH = os.path.join(ROOT, ".github", "regras.json")
+MAX_INPUT = 200_000
+
+# Linha de trailer no formato do Git: "Chave: valor" ou "Chave #valor".
+TRAILER_LINE = re.compile(r"^(?:[A-Za-z][A-Za-z0-9-]*:[ \t]+\S.*|[A-Za-z][A-Za-z0-9-]*[ \t]+#\S+)$")
+ACEITE_LABEL = re.compile(r"^[ \t]*crit[ée]rio de aceite[ \t]*:[ \t]*(.*)$", re.IGNORECASE)
+FIELD_LABEL = re.compile(r"^[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9 /_-]{0,40}:")
 
 
-def load_config(path=CONFIG_PATH):
-    with open(path, encoding="utf-8") as f:
+def load_config():
+    with open(CONFIG_PATH, encoding="utf-8") as f:
         return json.load(f)
+
+
+def droid_identity(cfg):
+    """Identidade canônica do Droid em um só lugar (nome e e-mail)."""
+    name = cfg.get("droid_name") or "factory-droid[bot]"
+    email = cfg.get("droid_email") or "138933559+factory-droid[bot]@users.noreply.github.com"
+    return name, email
+
+
+def trailer_pattern(cfg):
+    name, email = droid_identity(cfg)
+    return re.compile(
+        r"^Co-authored-by:[ \t]*" + re.escape(name) + r"[ \t]*<" + re.escape(email) + r">[ \t]*$",
+        re.IGNORECASE,
+    )
 
 
 def check_trailer(commits, cfg):
     errors = []
-    patterns = [p.lower() for p in cfg["droid_author_patterns"]]
-    trailer = re.compile(cfg["droid_trailer_pattern"], re.MULTILINE | re.IGNORECASE)
+    name, email = droid_identity(cfg)
+    patterns = [name.lower(), email.lower()]
+    trailer = trailer_pattern(cfg)
     if not commits:
         return ["nenhum commit encontrado no PR"]
     for c in commits:
         author = ((c.get("author_name") or "") + " " + (c.get("author_email") or "")).lower()
         if any(p in author for p in patterns):
-            msg = c.get("message") or ""
-            if not trailer.search(msg):
+            msg = (c.get("message") or "").strip()
+            paragraphs = [p for p in re.split(r"\n[ \t]*\n", msg) if p.strip()]
+            block = paragraphs[-1].splitlines() if paragraphs else []
+            # O trailer tem de estar no bloco final de trailers do commit, e o
+            # bloco final só pode ter linhas de trailer (não prosa no meio).
+            in_trailer_block = bool(block) and all(TRAILER_LINE.match(line) for line in block)
+            if not (in_trailer_block and any(trailer.match(line) for line in block)):
                 sha = (c.get("sha") or "?")[:12]
                 errors.append(f"commit {sha} de autor Droid sem trailer Co-authored-by do factory-droid")
     return errors
@@ -38,16 +65,30 @@ def check_trailer(commits, cfg):
 
 def check_aceite(body, cfg):
     errors = []
-    body = body or ""
+    body = (body or "")[:MAX_INPUT]
     has_card = re.search(cfg["card_url_pattern"], body) or re.search(cfg["card_id_pattern"], body)
     if not has_card:
         errors.append("PR sem card do Orbit vinculado (URL ou identificador)")
     ok = False
-    for line in body.splitlines():
+    lines = body.splitlines()
+    for i, line in enumerate(lines):
         plain = line.replace("*", "")
-        m = re.match(r"(?i)^\s*crit[ée]rio de aceite\s*:\s*(.+?)\s*$", plain)
-        if m and m.group(1).strip():
+        m = ACEITE_LABEL.match(plain)
+        if not m:
+            continue
+        if m.group(1).strip():
             ok = True
+            break
+        # Critério em várias linhas: vale o próximo texto que não seja outro rótulo.
+        for nxt in lines[i + 1:]:
+            s = nxt.replace("*", "").strip()
+            if not s:
+                continue
+            if ACEITE_LABEL.match(s) or FIELD_LABEL.match(s):
+                break
+            ok = True
+            break
+        if ok:
             break
     if not ok:
         errors.append("critério de aceite ausente ou vazio no corpo do PR/card")
@@ -56,22 +97,23 @@ def check_aceite(body, cfg):
 
 def check_fechamento(body, cfg, extra=""):
     errors = []
-    combined = (body or "") + "\n" + (extra or "")
+    combined = ((body or "") + "\n" + (extra or ""))[:MAX_INPUT]
     closing = re.search(cfg["closing_pattern"], combined)
     if not closing:
         return []
-    blocks = re.split(r"\n\s*\n", combined)
+    blocks = re.split(r"\n[ \t]*\n", combined)
     best_missing = list(cfg["closing_fields"])
     for block in blocks:
         missing = []
         for field in cfg["closing_fields"]:
             pat = re.compile(
-                r"(?im)^\s*(?:[-*]\s*)?(?:\*\*)?"
+                r"(?im)^[ \t]*(?:[-*][ \t]*)?(?:\*\*)?"
                 + re.escape(field)
-                + r"(?:\*\*)?\s*:\s*(.+?)\s*$"
+                + r"(?:\*\*)?[ \t]*:[ \t]*(.*?)[ \t]*$"
             )
             m = pat.search(block)
-            if not m or not m.group(1).strip() or m.group(1).strip().strip("*").strip() == "":
+            value = (m.group(1) if m else "").strip().strip("*").strip()
+            if not value:
                 missing.append(field)
         if len(missing) < len(best_missing):
             best_missing = missing
