@@ -9,6 +9,9 @@ import json
 import os
 import re
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import orbit_client  # noqa: E402
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -63,22 +66,20 @@ def check_trailer(commits, cfg):
     return errors
 
 
-def check_aceite(body, cfg):
-    errors = []
-    body = (body or "")[:MAX_INPUT]
-    has_card = re.search(cfg["card_url_pattern"], body) or re.search(cfg["card_id_pattern"], body)
-    if not has_card:
-        errors.append("PR sem card do Orbit vinculado (URL ou identificador)")
-    ok = False
-    lines = body.splitlines()
+def extract_card_id(body, cfg):
+    m = re.search(cfg["card_url_pattern"], body or "")
+    return m.group(1) if m else None
+
+
+def _has_aceite(text):
+    lines = (text or "")[:MAX_INPUT].splitlines()
     for i, line in enumerate(lines):
         plain = line.replace("*", "")
         m = ACEITE_LABEL.match(plain)
         if not m:
             continue
         if m.group(1).strip():
-            ok = True
-            break
+            return True
         # Critério em várias linhas: vale o próximo texto que não seja outro rótulo.
         for nxt in lines[i + 1:]:
             s = nxt.replace("*", "").strip()
@@ -86,12 +87,24 @@ def check_aceite(body, cfg):
                 continue
             if ACEITE_LABEL.match(s) or FIELD_LABEL.match(s):
                 break
-            ok = True
-            break
-        if ok:
-            break
-    if not ok:
-        errors.append("critério de aceite ausente ou vazio no corpo do PR/card")
+            return True
+    return False
+
+
+def check_aceite(body, cfg, card_text=None):
+    errors = []
+    body = (body or "")[:MAX_INPUT]
+    has_card = re.search(cfg["card_url_pattern"], body) or re.search(cfg["card_id_pattern"], body)
+    if not has_card:
+        errors.append("PR sem card do Orbit vinculado (URL ou identificador)")
+    if card_text is None:
+        ok = _has_aceite(body)
+        if not ok:
+            errors.append("critério de aceite ausente ou vazio no corpo do PR/card")
+        return errors
+    # Quando o card é lido no Orbit, ele é a fonte: o campo espelhado no PR não basta.
+    if not (card_text or "").strip():
+        errors.append("critério de aceite ausente ou vazio no card do Orbit")
     return errors
 
 
@@ -174,7 +187,24 @@ def run(rule, cfg):
     if rule == "trailer":
         return check_trailer(fetch_commits(), cfg)
     if rule == "aceite":
-        return check_aceite(fetch_pr().get("body", ""), cfg)
+        body = fetch_pr().get("body", "")
+        token = os.environ.get("ORBIT_READ_TOKEN", "")
+        if not token:
+            return check_aceite(body, cfg)
+        card_id = extract_card_id(body, cfg)
+        if not card_id:
+            return ["PR sem URL do card do Orbit (necessária para leitura no Orbit)"]
+        try:
+            card_text = orbit_client.read_acceptance(
+                cfg.get("orbit_base_url", "https://orbit.amicatek.app"),
+                token,
+                cfg["orbit_workspace_id"],
+                cfg["orbit_project_id"],
+                card_id,
+            )
+        except Exception as e:  # falha fechada: sem leitura confiável do card, reprova
+            return [f"falha ao ler o card no Orbit: {e}"]
+        return check_aceite(body, cfg, card_text=card_text)
     if rule == "fechamento":
         repo = os.environ["GITHUB_REPOSITORY"]
         number = os.environ["PR_NUMBER"]

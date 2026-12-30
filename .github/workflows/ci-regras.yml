@@ -2,72 +2,137 @@ name: Regras Mecanicas (PLANOIA-18)
 
 # Checks deterministicos das regras em texto, um por regra. Nao chamam modelo,
 # nao publicam e falham fechado quando falta item ou dado.
+#
+# Fronteira de confianca (PLANOIA-19): roda em pull_request_target com checkout
+# da base. A definicao do workflow, .github/regras.json e os scripts vem
+# sempre da branch base; nenhum arquivo do head do PR e baixado ou executado.
+# O conteudo do PR (corpo, commits, comentarios) e lido so pela API, como dado.
+# O token do Orbit (tasks:read, so projeto PLANOIA) fica no environment
+# orbit-read, restrito a branch master; job em ubuntu-latest (sem runner
+# compartilhado).
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, synchronize, reopened, ready_for_review, edited]
-  issue_comment:
-    types: [created, edited]
 
 permissions:
   contents: read
   pull-requests: read
-  issues: read
+  checks: write
 
 concurrency:
-  group: regras-${{ github.event.pull_request.number || github.event.issue.number }}
+  group: regras-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
   regra-trailer-droid:
-    name: regra-trailer-droid
-    if: github.event_name == 'pull_request' || github.event.issue.pull_request != null
+    name: regra-trailer-droid (base)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
       - name: Caso de teste vermelho/verde
         run: python3 .github/scripts/test_regras.py trailer
       - name: Avaliar trailer Co-authored-by do Droid
+        id: avaliar
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: python3 .github/scripts/regras.py trailer
+      - name: Publicar check no head do PR
+        if: always()
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            const ok = '${{ steps.avaliar.outcome }}' === 'success';
+            await github.rest.checks.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              name: 'regra-trailer-droid',
+              head_sha: context.payload.pull_request.head.sha,
+              status: 'completed',
+              conclusion: ok ? 'success' : 'failure',
+              output: {
+                title: ok ? 'Regra ok' : 'Regra falhou',
+                summary: ok ? 'trailer Co-authored-by do Droid: aprovada' : 'trailer Co-authored-by do Droid: reprovada (veja o log do job)',
+              },
+            });
 
   regra-aceite-card:
-    name: regra-aceite-card
-    if: github.event_name == 'pull_request' || github.event.issue.pull_request != null
+    name: regra-aceite-card (base)
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    environment: orbit-read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
       - name: Caso de teste vermelho/verde
         run: python3 .github/scripts/test_regras.py aceite
       - name: Avaliar criterio de aceite no card
+        id: avaliar
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          ORBIT_READ_TOKEN: ${{ secrets.ORBIT_READ_TOKEN }}
         run: python3 .github/scripts/regras.py aceite
+      - name: Publicar check no head do PR
+        if: always()
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            const ok = '${{ steps.avaliar.outcome }}' === 'success';
+            await github.rest.checks.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              name: 'regra-aceite-card',
+              head_sha: context.payload.pull_request.head.sha,
+              status: 'completed',
+              conclusion: ok ? 'success' : 'failure',
+              output: {
+                title: ok ? 'Regra ok' : 'Regra falhou',
+                summary: ok ? 'criterio de aceite no card: aprovada' : 'criterio de aceite no card: reprovada (veja o log do job)',
+              },
+            });
 
   regra-fechamento:
-    name: regra-fechamento
-    if: github.event_name == 'pull_request' || github.event.issue.pull_request != null
+    name: regra-fechamento (base)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
       - name: Caso de teste vermelho/verde
         run: python3 .github/scripts/test_regras.py fechamento
       - name: Avaliar registro Saiu/Quebrou/Tempo/Custo/Fonte
+        id: avaliar
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: python3 .github/scripts/regras.py fechamento
+      - name: Publicar check no head do PR
+        if: always()
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            const ok = '${{ steps.avaliar.outcome }}' === 'success';
+            await github.rest.checks.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              name: 'regra-fechamento',
+              head_sha: context.payload.pull_request.head.sha,
+              status: 'completed',
+              conclusion: ok ? 'success' : 'failure',
+              output: {
+                title: ok ? 'Regra ok' : 'Regra falhou',
+                summary: ok ? 'registro Saiu/Quebrou/Tempo/Custo/Fonte: aprovada' : 'registro Saiu/Quebrou/Tempo/Custo/Fonte: reprovada (veja o log do job)',
+              },
+            });

@@ -6,6 +6,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import regras  # noqa: E402
+import orbit_client  # noqa: E402
 
 CFG = regras.load_config()
 DROID = "factory-droid[bot]"
@@ -76,6 +77,25 @@ class AceiteTests(unittest.TestCase):
     def test_verde_aceite_multilinha_com_linha_em_branco(self):
         body = self.CARD + "Critério de aceite:\n\n- o check falha quando falta o item.\n"
         self.assertEqual(regras.check_aceite(body, CFG), [])
+
+    def test_extract_card_id_da_url(self):
+        self.assertEqual(regras.extract_card_id(self.CARD, CFG), "01a2c7e0-f6d3-75d4-bb35-1824dd7654b1")
+        self.assertIsNone(regras.extract_card_id("Card: PLANOIA-18", CFG))
+
+    def test_verde_card_no_orbit_com_aceite(self):
+        self.assertEqual(regras.check_aceite(self.CARD, CFG, card_text="o check falha quando falta o item"), [])
+
+    def test_vermelho_card_no_orbit_sem_aceite(self):
+        self.assertTrue(regras.check_aceite(self.CARD, CFG, card_text=""))
+
+    def test_vermelho_card_no_orbit_ignora_espelho_do_pr(self):
+        body = self.CARD + "Critério de aceite: espelho no PR\n"
+        self.assertTrue(regras.check_aceite(body, CFG, card_text=""))
+
+    def test_acceptance_text_do_card(self):
+        task = {"description": "## Critério de aceite\n- o check falha quando falta o item.\n\nOutra seção"}
+        self.assertEqual(orbit_client.acceptance_text(task), "o check falha quando falta o item.")
+        self.assertEqual(orbit_client.acceptance_text({"description": "sem criterio"}), "")
 
 
 class FechamentoTests(unittest.TestCase):
