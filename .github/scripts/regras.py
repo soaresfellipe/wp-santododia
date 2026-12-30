@@ -32,7 +32,7 @@ def check_trailer(commits, cfg):
             msg = c.get("message") or ""
             if not trailer.search(msg):
                 sha = (c.get("sha") or "?")[:12]
-                errors.append(f"commit {sha} de autor Droid sem trailer Co-authored-by do Droid")
+                errors.append(f"commit {sha} de autor Droid sem trailer Co-authored-by do factory-droid")
     return errors
 
 
@@ -53,18 +53,22 @@ def check_aceite(body, cfg):
     return errors
 
 
-def check_fechamento(body, cfg):
+def check_fechamento(body, cfg, extra=""):
     errors = []
     body = body or ""
-    closing = re.search(cfg["closing_pattern"], body)
+    extra = extra or ""
+    combined = body + "\n" + extra
+    closing = re.search(cfg["closing_pattern"], combined)
     if not closing:
         return []
     for field in cfg["closing_fields"]:
-        # aceita "- Campo: texto", "Campo: texto" ou "**Campo:** texto"
+        # aceita "- Campo: texto", "Campo: texto" ou "**Campo:** texto" no PR ou em comentário
         pat = re.compile(
-            r"(?im)^\s*(?:[-*]\s*)?(?:\*\*)?" + re.escape(field) + r"(?:\*\*)?\s*:\s*(.+?)\s*$"
+            r"(?im)^\s*(?:[-*]\s*)?(?:\*\*)?"
+            + re.escape(field)
+            + r"(?:\*\*)?\s*:\s*(.+?)\s*$"
         )
-        m = pat.search(body)
+        m = pat.search(combined)
         if not m or not m.group(1).strip():
             errors.append(f"registro de fechamento sem campo {field} preenchido")
     return errors
@@ -84,6 +88,20 @@ def gh_api(path):
         return json.loads(resp.read().decode("utf-8"))
 
 
+def gh_paginated(path):
+    sep = "&" if "?" in path else "?"
+    items = []
+    page = 1
+    while True:
+        batch = gh_api(f"{path}{sep}per_page=100&page={page}")
+        if not isinstance(batch, list):
+            return batch
+        items.extend(batch)
+        if len(batch) < 100:
+            return items
+        page += 1
+
+
 def fetch_pr():
     repo = os.environ["GITHUB_REPOSITORY"]
     number = os.environ["PR_NUMBER"]
@@ -93,7 +111,7 @@ def fetch_pr():
 def fetch_commits():
     repo = os.environ["GITHUB_REPOSITORY"]
     number = os.environ["PR_NUMBER"]
-    raw = gh_api(f"/repos/{repo}/pulls/{number}/commits")
+    raw = gh_paginated(f"/repos/{repo}/pulls/{number}/commits")
     return [{
         "sha": c.get("sha"),
         "message": c.get("commit", {}).get("message", ""),
@@ -108,7 +126,11 @@ def run(rule, cfg):
     if rule == "aceite":
         return check_aceite(fetch_pr().get("body", ""), cfg)
     if rule == "fechamento":
-        return check_fechamento(fetch_pr().get("body", ""), cfg)
+        repo = os.environ["GITHUB_REPOSITORY"]
+        number = os.environ["PR_NUMBER"]
+        comments = gh_paginated(f"/repos/{repo}/issues/{number}/comments")
+        extra = "\n".join((c.get("body") or "") for c in comments) if isinstance(comments, list) else ""
+        return check_fechamento(fetch_pr().get("body", ""), cfg, extra)
     raise SystemExit(f"regra desconhecida: {rule}")
 
 

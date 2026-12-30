@@ -1,6 +1,6 @@
 {
-  "droid_author_patterns": ["Droid", "droid@factory.ai"],
-  "droid_trailer_pattern": "^Co-authored-by:\\s*Droid\\b",
+  "droid_author_patterns": ["factory-droid[bot]", "138933559+factory-droid[bot]@users.noreply.github.com"],
+  "droid_trailer_pattern": "^Co-authored-by:\\s*factory-droid\\[bot\\]\\s*<138933559\\+factory-droid\\[bot\\]@users\\.noreply\\.github\\.com>",
   "card_url_pattern": "https://orbit\\.amicatek\\.app/tasks/([0-9a-f-]{36})",
   "card_id_pattern": "\\b(?:PLANOIA|INFRA|GEN|AMI)-\\d+\\b",
   "acceptance_field_pattern": "(?im)^\\s*(?:\\*\\*)?crit[ée]rio de aceite(?:\\*\\*)?\\s*:?\\s*(.*)$",

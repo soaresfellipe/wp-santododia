@@ -8,17 +8,25 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import regras  # noqa: E402
 
 CFG = regras.load_config()
+DROID = "factory-droid[bot]"
+DROID_EMAIL = "138933559+factory-droid[bot]@users.noreply.github.com"
+TRAILER = f"Co-authored-by: {DROID} <{DROID_EMAIL}>"
 
 
 class TrailerTests(unittest.TestCase):
     def test_vermelho_droid_sem_trailer(self):
-        commits = [{"sha": "abc", "author_name": "Droid", "author_email": "droid@factory.ai",
+        commits = [{"sha": "abc", "author_name": DROID, "author_email": DROID_EMAIL,
                     "message": "fix: algo"}]
         self.assertTrue(regras.check_trailer(commits, CFG))
 
-    def test_verde_droid_com_trailer(self):
-        commits = [{"sha": "abc", "author_name": "Droid", "author_email": "droid@factory.ai",
+    def test_vermelho_trailer_ficticio(self):
+        commits = [{"sha": "abc", "author_name": DROID, "author_email": DROID_EMAIL,
                     "message": "fix: algo\n\nCo-authored-by: Droid <droid@factory.ai>"}]
+        self.assertTrue(regras.check_trailer(commits, CFG))
+
+    def test_verde_droid_com_trailer_real(self):
+        commits = [{"sha": "abc", "author_name": DROID, "author_email": DROID_EMAIL,
+                    "message": f"fix: algo\n\n{TRAILER}"}]
         self.assertEqual(regras.check_trailer(commits, CFG), [])
 
     def test_verde_humano_sem_trailer(self):
@@ -52,6 +60,12 @@ class FechamentoTests(unittest.TestCase):
         body = self.BASE + ("Saiu: x\nQuebrou: nada\nTempo: 1 min\n"
                             "Custo: não medido\nFonte: teste\n")
         self.assertEqual(regras.check_fechamento(body, CFG), [])
+
+    def test_verde_campos_em_comentario(self):
+        body = self.BASE
+        extra = ("Saiu: x\nQuebrou: nada\nTempo: 1 min\n"
+                 "Custo: não medido\nFonte: teste\n")
+        self.assertEqual(regras.check_fechamento(body, CFG, extra), [])
 
     def test_verde_sem_fechamento(self):
         self.assertEqual(regras.check_fechamento("Card: PLANOIA-18\n", CFG), [])
