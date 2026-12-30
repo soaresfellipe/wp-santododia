@@ -1,0 +1,54 @@
+name: Regras Mecanicas (PLANOIA-18)
+
+# Checks deterministicos das regras em texto, um por regra. Nao chamam modelo,
+# nao publicam e falham fechado quando falta item ou dado.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  regra-trailer-droid:
+    name: regra-trailer-droid
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Caso de teste vermelho/verde
+        run: python3 .github/scripts/test_regras.py trailer
+      - name: Avaliar trailer Co-authored-by do Droid
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 .github/scripts/regras.py trailer
+
+  regra-aceite-card:
+    name: regra-aceite-card
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Caso de teste vermelho/verde
+        run: python3 .github/scripts/test_regras.py aceite
+      - name: Avaliar criterio de aceite no card
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 .github/scripts/regras.py aceite
+
+  regra-fechamento:
+    name: regra-fechamento
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Caso de teste vermelho/verde
+        run: python3 .github/scripts/test_regras.py fechamento
+      - name: Avaliar registro Saiu/Quebrou/Tempo/Custo/Fonte
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 .github/scripts/regras.py fechamento

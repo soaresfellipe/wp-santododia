@@ -1,0 +1,9 @@
+{
+  "droid_author_patterns": ["Droid", "droid@factory.ai"],
+  "droid_trailer_pattern": "^Co-authored-by:\\s*Droid\\b",
+  "card_url_pattern": "https://orbit\\.amicatek\\.app/tasks/([0-9a-f-]{36})",
+  "card_id_pattern": "\\b(?:PLANOIA|INFRA|GEN|AMI)-\\d+\\b",
+  "acceptance_field_pattern": "(?im)^\\s*(?:\\*\\*)?crit[ée]rio de aceite(?:\\*\\*)?\\s*:?\\s*(.*)$",
+  "closing_pattern": "(?im)^\\s*(?:fecha|closes|fixes)\\s+",
+  "closing_fields": ["Saiu", "Quebrou", "Tempo", "Custo", "Fonte"]
+}

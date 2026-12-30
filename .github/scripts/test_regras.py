@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""Casos de teste vermelho/verde por check (PLANOIA-18)."""
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import regras  # noqa: E402
+
+CFG = regras.load_config()
+
+
+class TrailerTests(unittest.TestCase):
+    def test_vermelho_droid_sem_trailer(self):
+        commits = [{"sha": "abc", "author_name": "Droid", "author_email": "droid@factory.ai",
+                    "message": "fix: algo"}]
+        self.assertTrue(regras.check_trailer(commits, CFG))
+
+    def test_verde_droid_com_trailer(self):
+        commits = [{"sha": "abc", "author_name": "Droid", "author_email": "droid@factory.ai",
+                    "message": "fix: algo\n\nCo-authored-by: Droid <droid@factory.ai>"}]
+        self.assertEqual(regras.check_trailer(commits, CFG), [])
+
+    def test_verde_humano_sem_trailer(self):
+        commits = [{"sha": "abc", "author_name": "Heitor", "author_email": "heitor@amicatek.com",
+                    "message": "fix: algo"}]
+        self.assertEqual(regras.check_trailer(commits, CFG), [])
+
+
+class AceiteTests(unittest.TestCase):
+    CARD = "Card: https://orbit.amicatek.app/tasks/01a2c7e0-f6d3-75d4-bb35-1824dd7654b1\n"
+
+    def test_vermelho_sem_card(self):
+        self.assertTrue(regras.check_aceite("Critério de aceite: algo", CFG))
+
+    def test_vermelho_card_sem_aceite(self):
+        self.assertTrue(regras.check_aceite(self.CARD, CFG))
+
+    def test_verde_card_com_aceite(self):
+        body = self.CARD + "Critério de aceite: o check falha quando falta o item.\n"
+        self.assertEqual(regras.check_aceite(body, CFG), [])
+
+
+class FechamentoTests(unittest.TestCase):
+    BASE = "Fecha PLANOIA-18\n"
+
+    def test_vermelho_sem_custo(self):
+        body = self.BASE + "Saiu: x\nQuebrou: nada\nTempo: 1 min\nFonte: teste\n"
+        self.assertTrue(regras.check_fechamento(body, CFG))
+
+    def test_verde_cinco_campos(self):
+        body = self.BASE + ("Saiu: x\nQuebrou: nada\nTempo: 1 min\n"
+                            "Custo: não medido\nFonte: teste\n")
+        self.assertEqual(regras.check_fechamento(body, CFG), [])
+
+    def test_verde_sem_fechamento(self):
+        self.assertEqual(regras.check_fechamento("Card: PLANOIA-18\n", CFG), [])
+
+
+if __name__ == "__main__":
+    rule = sys.argv[1] if len(sys.argv) > 1 else None
+    if rule:
+        mapping = {"trailer": TrailerTests, "aceite": AceiteTests, "fechamento": FechamentoTests}
+        suite = unittest.defaultTestLoader.loadTestsFromTestCase(mapping[rule])
+        result = unittest.TextTestRunner(verbosity=2).run(suite)
+        sys.exit(0 if result.wasSuccessful() else 1)
+    unittest.main()
