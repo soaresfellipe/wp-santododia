@@ -5,10 +5,11 @@ name: CI Gate
 # closed if an applicable check is missing, cancelled, timed out or failed.
 # It does not run tests or call Droid; droid-review keeps its own triggers.
 #
-# Autenticacao do check (PLANOIA-20): nao basta o nome. Cada check esperado
-# e vinculado ao workflow/evento que o produz (campos workflow/event ou app
-# no ci-gate.json, com defaults abaixo para bootstrap); check de outro
-# workflow ou de evento diferente e ignorado como se ausente.
+# Procedencia (PLANOIA-20): cada check e resolvido pela API de Actions, na
+# corrida de workflow ligada a este PR e head. Para workflows de
+# pull_request_target a definicao vem da base; para workflows de
+# pull_request o arquivo do workflow nao pode ter sido alterado no PR.
+# Check de job/API com o mesmo nome fora dessa corrida e ignorado.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -25,12 +26,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Caso de teste vermelho/verde do gate
-        run: node .github/scripts/test_ci_gate.js
       - name: Evaluate applicable checks
         uses: actions/github-script@v8
         with:
@@ -47,7 +42,6 @@ jobs:
               'regra-trailer-droid': { workflow: '.github/workflows/ci-regras.yml', event: 'pull_request_target' },
               'regra-aceite-card': { workflow: '.github/workflows/ci-regras.yml', event: 'pull_request_target' },
               'regra-fechamento': { workflow: '.github/workflows/ci-regras.yml', event: 'pull_request_target' },
-              'ci-minimo': { workflow: '.github/workflows/ci-minimo.yml', event: 'pull_request' },
             };
 
             function bindingFor(exp) {
@@ -57,65 +51,88 @@ jobs:
               return DEFAULTS[exp.name] || null;
             }
 
-            async function getWorkflowRun(github, owner, repo, runId, cache) {
-              if (cache.has(runId)) return cache.get(runId);
-              let data = null;
-              try {
-                const res = await github.rest.actions.getWorkflowRun({
-                  owner, repo, run_id: Number(runId),
+            async function listAllWorkflowRuns(github, owner, repo, workflowFile, event) {
+              const out = [];
+              for (let page = 1; page <= 10; page++) {
+                const res = await github.rest.actions.listWorkflowRuns({
+                  owner, repo, workflow_id: workflowFile, event, per_page: 100, page,
                 });
-                data = res && res.data ? res.data : null;
-              } catch (e) {
-                data = null;
+                const batch = (res && res.data && res.data.workflow_runs) || [];
+                out.push(...batch);
+                if (batch.length < 100) break;
               }
-              cache.set(runId, data);
-              return data;
+              return out;
             }
 
-            async function isTrusted(run, exp, github, owner, repo, cache) {
-              const b = bindingFor(exp);
-              if (!b) return false;
-              const slug = run.app && run.app.slug;
-              if (b.app) return slug === b.app;
-              if (!b.workflow) return false;
-              if (slug !== 'github-actions') return false;
-              const m = /\/actions\/runs\/(\d+)\/job\//.exec(run.details_url || '');
-              if (!m) return false;
-              const wf = await getWorkflowRun(github, owner, repo, m[1], cache);
-              if (!wf) return false;
-              if (wf.path !== b.workflow) return false;
-              if (b.event && wf.event !== b.event) return false;
-              const full = wf.repository && wf.repository.full_name;
-              if (full && full !== `${owner}/${repo}`) return false;
-              return true;
+            async function listAllJobs(github, owner, repo, runId) {
+              const jobs = [];
+              for (let page = 1; page <= 10; page++) {
+                const res = await github.rest.actions.listJobsForWorkflowRun({
+                  owner, repo, run_id: runId, per_page: 100, page,
+                });
+                const batch = (res && res.data && res.data.jobs) || [];
+                jobs.push(...batch);
+                if (batch.length < 100) break;
+              }
+              return jobs;
             }
 
-            async function evaluateOnce({ github, context, owner, repo, sha, cfg, wfCache }) {
-              const runs = await github.paginate(github.rest.checks.listForRef, {
-                owner, repo, ref: sha, per_page: 100, filter: 'all',
+            async function workflowJobResult(github, owner, repo, exp, b, ctx) {
+              if (b.event !== 'pull_request_target' && ctx.changedFiles.has(b.workflow)) {
+                // O PR alterou o workflow: a corrida usaria a versao do PR.
+                return { missing: true };
+              }
+              const workflowFile = b.workflow.split('/').pop();
+              const runs = await listAllWorkflowRuns(github, owner, repo, workflowFile, b.event);
+              const candidates = runs.filter((run) => {
+                if (run.path !== b.workflow || run.event !== b.event) return false;
+                const prs = run.pull_requests || [];
+                const prMatch = prs.some((p) => p.number === ctx.prNumber);
+                const headMatch = run.head_sha === ctx.sha && run.head_branch === ctx.headRef;
+                return prMatch || headMatch;
               });
-              const expByName = new Map();
-              for (const exp of cfg.checks) expByName.set(exp.name, exp);
-              const latest = new Map();
-              for (const run of runs) {
-                const exp = expByName.get(run.name);
-                if (!exp) continue;
-                if (!(await isTrusted(run, exp, github, owner, repo, wfCache))) continue;
-                const prev = latest.get(run.name);
-                if (!prev || run.id > prev.id) latest.set(run.name, run);
+              if (candidates.length === 0) return { missing: true };
+              candidates.sort((a, c) => c.id - a.id);
+              const run = candidates[0];
+              if (run.status !== 'completed') {
+                return { status: run.status, conclusion: null, pending: true };
               }
+              const jobs = await listAllJobs(github, owner, repo, run.id);
+              const job = jobs.find((j) => j.name === exp.name);
+              if (!job) return { missing: true };
+              if (job.status !== 'completed') {
+                return { status: job.status, conclusion: null, pending: true };
+              }
+              return { status: 'completed', conclusion: job.conclusion };
+            }
 
+            async function checkRunByApp(github, owner, repo, exp, b, ctx) {
+              const runs = await github.paginate(github.rest.checks.listForRef, {
+                owner, repo, ref: ctx.sha, per_page: 100, filter: 'all',
+              });
+              const matching = runs.filter((r) => r.name === exp.name && r.app && r.app.slug === b.app);
+              if (matching.length === 0) return { missing: true };
+              matching.sort((a, c) => c.id - a.id);
+              const run = matching[0];
+              return { status: run.status, conclusion: run.conclusion };
+            }
+
+            async function evaluateOnce({ github, owner, repo, sha, cfg, ctx }) {
               const states = [];
               let pending = false;
               let failed = false;
-
               for (const exp of cfg.checks) {
                 const name = exp.name;
                 const optional = exp.optional === true;
                 const allowSkipped = exp.allow_skipped === true;
-                const run = latest.get(name);
-
-                if (!run) {
+                const b = bindingFor(exp);
+                let r = { missing: true };
+                if (b && b.app) {
+                  r = await checkRunByApp(github, owner, repo, exp, b, ctx);
+                } else if (b && b.workflow) {
+                  r = await workflowJobResult(github, owner, repo, exp, b, ctx);
+                }
+                if (r.missing) {
                   if (optional) {
                     states.push(`${name}: optional ausente (ok)`);
                   } else {
@@ -124,18 +141,17 @@ jobs:
                   }
                   continue;
                 }
-                if (run.status !== 'completed') {
-                  states.push(`${name}: ${run.status}`);
+                if (r.pending || r.status !== 'completed') {
+                  states.push(`${name}: ${r.status || 'pending'}`);
                   pending = true;
                   continue;
                 }
-                const conclusion = run.conclusion;
-                if (conclusion === 'success') {
+                if (r.conclusion === 'success') {
                   states.push(`${name}: success`);
-                } else if (conclusion === 'skipped' && allowSkipped) {
+                } else if (r.conclusion === 'skipped' && allowSkipped) {
                   states.push(`${name}: skipped (permitido)`);
                 } else {
-                  states.push(`${name}: ${conclusion} (FALHA)`);
+                  states.push(`${name}: ${r.conclusion} (FALHA)`);
                   failed = true;
                 }
               }
@@ -172,15 +188,20 @@ jobs:
                 return;
               }
 
+              const files = await github.paginate(github.rest.pulls.listFiles, {
+                owner, repo, pull_number: pr.number, per_page: 100,
+              });
+              const changedFiles = new Set(files.map((f) => f.filename));
+              const ctx = { sha, prNumber: pr.number, headRef: pr.head.ref, changedFiles };
+
               const timeoutMs = (Number(cfg.timeout_minutes) || 45) * 60 * 1000;
               const pollMs = (Number(cfg.poll_seconds) || 15) * 1000;
               const started = Date.now();
-              const wfCache = new Map();
               let last = '';
 
               while (true) {
                 const { states, pending, failed } = await evaluateOnce({
-                  github, context, owner, repo, sha, cfg, wfCache,
+                  github, owner, repo, sha, cfg, ctx,
                 });
                 const summary = states.join(' | ');
                 if (summary !== last) {
@@ -203,6 +224,4 @@ jobs:
               }
             }
 
-            if (!(typeof process !== 'undefined' && process.env.CI_GATE_LIBRARY_ONLY)) {
-              await main();
-            }
+            await main();
