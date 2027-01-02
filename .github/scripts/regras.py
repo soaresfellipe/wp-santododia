@@ -78,7 +78,7 @@ def _has_aceite(text):
         m = ACEITE_LABEL.match(plain)
         if not m:
             continue
-        if m.group(1).strip():
+        if orbit_client.clean_criterion(m.group(1)):
             return True
         # Critério em várias linhas: vale o próximo texto que não seja outro rótulo.
         for nxt in lines[i + 1:]:
@@ -87,7 +87,8 @@ def _has_aceite(text):
                 continue
             if ACEITE_LABEL.match(s) or FIELD_LABEL.match(s) or s.startswith("#"):
                 break
-            return True
+            if orbit_client.clean_criterion(s):
+                return True
     return False
 
 
@@ -103,15 +104,19 @@ def check_aceite(body, cfg, card_text=None):
             errors.append("critério de aceite ausente ou vazio no corpo do PR/card")
         return errors
     # Quando o card é lido no Orbit, ele é a fonte: o campo espelhado no PR não basta.
-    if not (card_text or "").strip():
+    if not orbit_client.has_criterion_text(card_text):
         errors.append("critério de aceite ausente ou vazio no card do Orbit")
     return errors
 
 
-def check_fechamento(body, cfg, extra=""):
+def check_fechamento(body, cfg, extra="", commits=""):
     errors = []
     combined = ((body or "") + "\n" + (extra or ""))[:MAX_INPUT]
-    closing = re.search(cfg["closing_pattern"], combined)
+    # O GitHub tambem honra palavra de fechamento em mensagem de commit: o gatilho
+    # precisa olhar commits, mas o registro Saiu/Quebrou/Tempo/Custo/Fonte continua
+    # valendo so no corpo e nos comentarios do PR.
+    trigger_input = (combined + "\n" + (commits or ""))[:MAX_INPUT]
+    closing = re.search(cfg["closing_pattern"], trigger_input)
     if not closing:
         return []
     blocks = re.split(r"\n[ \t]*\n", combined)
@@ -236,7 +241,8 @@ def run(rule, cfg):
         number = os.environ["PR_NUMBER"]
         comments = gh_paginated(f"/repos/{repo}/issues/{number}/comments")
         extra = "\n\n".join((c.get("body") or "") for c in comments) if isinstance(comments, list) else ""
-        return check_fechamento(fetch_pr().get("body", ""), cfg, extra)
+        commits = "\n\n".join((c.get("message") or "") for c in fetch_commits())
+        return check_fechamento(fetch_pr().get("body", ""), cfg, extra, commits)
     raise SystemExit(f"regra desconhecida: {rule}")
 
 

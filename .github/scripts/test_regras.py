@@ -147,6 +147,17 @@ class AceiteTests(unittest.TestCase):
             with self.assertRaises(orbit_client.OrbitError):
                 orbit_client.read_card("https://orbit.example", "tok", "ws", "proj", "task")
 
+    def test_vermelho_acceptance_text_so_marcador(self):
+        self.assertEqual(orbit_client.acceptance_text({"description": "## Critério de aceite: -"}), "")
+        self.assertEqual(orbit_client.acceptance_text({"description": "## Critério de aceite\n- "}), "")
+        self.assertEqual(orbit_client.acceptance_text({"description": "## Critério de aceite\n1."}), "")
+
+    def test_vermelho_aceite_so_marcador_no_pr(self):
+        self.assertTrue(regras.check_aceite(self.CARD + "Critério de aceite: -\n", CFG))
+
+    def test_vermelho_card_text_so_marcador(self):
+        self.assertTrue(regras.check_aceite(self.CARD, CFG, card_text="-"))
+
     def test_acceptance_text_do_card(self):
         task = {"description": "## Critério de aceite\n- o check falha quando falta o item.\n\nOutra seção"}
         self.assertEqual(orbit_client.acceptance_text(task), "o check falha quando falta o item.")
@@ -188,6 +199,17 @@ class FechamentoTests(unittest.TestCase):
         t0 = time.monotonic()
         self.assertEqual(regras.check_fechamento(body, CFG), [])
         self.assertLess(time.monotonic() - t0, 1.0)
+
+    def test_vermelho_fechamento_por_commit_sem_registro(self):
+        self.assertTrue(regras.check_fechamento("Resumo qualquer\n", CFG, "", "Closes #10"))
+
+    def test_verde_fechamento_por_commit_com_registro(self):
+        body = "Resumo qualquer\n" + ("Saiu: x\nQuebrou: nada\nTempo: 1 min\n"
+                                      "Custo: não medido\nFonte: teste\n")
+        self.assertEqual(regras.check_fechamento(body, CFG, "", "Closes #10"), [])
+
+    def test_verde_commit_sem_fechamento(self):
+        self.assertEqual(regras.check_fechamento("Resumo qualquer\n", CFG, "", "fix: ajuste"), [])
 
     def test_verde_sem_fechamento(self):
         self.assertEqual(regras.check_fechamento("Card: PLANOIA-18\n", CFG), [])

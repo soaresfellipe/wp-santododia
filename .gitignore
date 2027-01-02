@@ -48,3 +48,7 @@ node_modules/
 .wp-env.override.json
 /build/
 *.zip
+
+# Python
+*.pyc
+__pycache__/

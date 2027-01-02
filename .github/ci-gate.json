@@ -2,47 +2,68 @@
   "checks": [
     {
       "name": "test (7.4)",
-      "required": true
+      "required": true,
+      "workflow": ".github/workflows/ci.yml",
+      "event": "pull_request"
     },
     {
       "name": "test (8.2)",
-      "required": true
+      "required": true,
+      "workflow": ".github/workflows/ci.yml",
+      "event": "pull_request"
     },
     {
       "name": "test (8.4)",
-      "required": true
+      "required": true,
+      "workflow": ".github/workflows/ci.yml",
+      "event": "pull_request"
     },
     {
       "name": "gitleaks",
-      "required": true
+      "required": true,
+      "workflow": ".github/workflows/secret-scan.yml",
+      "event": "pull_request"
     },
     {
       "name": "integration (7.4)",
-      "required": true
+      "required": true,
+      "workflow": ".github/workflows/ci.yml",
+      "event": "pull_request"
     },
     {
       "name": "integration (8.4)",
-      "required": true
+      "required": true,
+      "workflow": ".github/workflows/ci.yml",
+      "event": "pull_request"
     },
     {
       "name": "Semgrep OSS",
-      "required": true
+      "required": true,
+      "app": "github-advanced-security"
     },
     {
       "name": "semgrep",
-      "required": true
+      "required": true,
+      "workflow": ".github/workflows/semgrep.yml",
+      "event": "pull_request"
     },
     {
       "name": "regra-trailer-droid",
-      "required": true
+      "required": true,
+      "workflow": ".github/workflows/ci-regras.yml",
+      "event": "pull_request_target"
     },
     {
       "name": "regra-aceite-card",
-      "required": true
+      "required": true,
+      "workflow": ".github/workflows/ci-regras.yml",
+      "event": "pull_request_target"
     },
     {
       "name": "regra-fechamento",
-      "required": true
+      "required": true,
+      "workflow": ".github/workflows/ci-regras.yml",
+      "event": "pull_request_target"
     }
   ],
   "timeout_minutes": 45,

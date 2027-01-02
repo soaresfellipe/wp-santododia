@@ -14,6 +14,16 @@ import urllib.request
 API = "/api/public/v1"
 READ_SCOPES = ("tasks:read",)
 FIELD_LABEL = re.compile(r"^[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9 /_-]{0,40}:")
+LIST_MARKER = re.compile(r"^(?:[-*+]|\d+[.)])(?:[ \t]+|$)")
+
+
+def clean_criterion(text):
+    """Texto do criterio sem marcador de lista solto ('-', '*', '1.')."""
+    return LIST_MARKER.sub("", (text or "").strip(), count=1).strip()
+
+
+def has_criterion_text(text):
+    return any(clean_criterion(line) for line in (text or "").splitlines())
 
 
 def _config_defaults():
@@ -103,7 +113,8 @@ def acceptance_text(task):
                   or low == "aceite" or low.startswith("aceite:"))
         if starts:
             capture = True
-            rest = content.split(":", 1)[1].strip() if ":" in content else ""
+            rest = content.split(":", 1)[1] if ":" in content else ""
+            rest = clean_criterion(rest)
             if rest:
                 out.append(rest)
             continue
@@ -115,10 +126,14 @@ def acceptance_text(task):
             if out:
                 break
             continue
-        is_bullet = content.startswith(("-", "*"))
-        if not is_bullet and FIELD_LABEL.match(content):
+        if LIST_MARKER.match(content):
+            value = clean_criterion(content)
+        elif FIELD_LABEL.match(content):
             break
-        out.append(content.lstrip("-*").strip())
+        else:
+            value = content
+        if value:
+            out.append(value)
     return "\n".join(out).strip()
 
 

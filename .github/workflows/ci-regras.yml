@@ -17,7 +17,6 @@ on:
 permissions:
   contents: read
   pull-requests: read
-  checks: write
 
 concurrency:
   group: regras-${{ github.event.pull_request.number }}
@@ -25,7 +24,7 @@ concurrency:
 
 jobs:
   regra-trailer-droid:
-    name: regra-trailer-droid (base)
+    name: regra-trailer-droid
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -42,27 +41,9 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: python3 .github/scripts/regras.py trailer
-      - name: Publicar check no head do PR
-        if: always()
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
-        with:
-          script: |
-            const ok = '${{ steps.avaliar.outcome }}' === 'success';
-            await github.rest.checks.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              name: 'regra-trailer-droid',
-              head_sha: context.payload.pull_request.head.sha,
-              status: 'completed',
-              conclusion: ok ? 'success' : 'failure',
-              output: {
-                title: ok ? 'Regra ok' : 'Regra falhou',
-                summary: ok ? 'trailer Co-authored-by do Droid: aprovada' : 'trailer Co-authored-by do Droid: reprovada (veja o log do job)',
-              },
-            });
 
   regra-aceite-card:
-    name: regra-aceite-card (base)
+    name: regra-aceite-card
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: orbit-read
@@ -81,27 +62,9 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           ORBIT_READ_TOKEN: ${{ secrets.ORBIT_READ_TOKEN }}
         run: python3 .github/scripts/regras.py aceite
-      - name: Publicar check no head do PR
-        if: always()
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
-        with:
-          script: |
-            const ok = '${{ steps.avaliar.outcome }}' === 'success';
-            await github.rest.checks.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              name: 'regra-aceite-card',
-              head_sha: context.payload.pull_request.head.sha,
-              status: 'completed',
-              conclusion: ok ? 'success' : 'failure',
-              output: {
-                title: ok ? 'Regra ok' : 'Regra falhou',
-                summary: ok ? 'criterio de aceite no card: aprovada' : 'criterio de aceite no card: reprovada (veja o log do job)',
-              },
-            });
 
   regra-fechamento:
-    name: regra-fechamento (base)
+    name: regra-fechamento
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -118,21 +81,3 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: python3 .github/scripts/regras.py fechamento
-      - name: Publicar check no head do PR
-        if: always()
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
-        with:
-          script: |
-            const ok = '${{ steps.avaliar.outcome }}' === 'success';
-            await github.rest.checks.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              name: 'regra-fechamento',
-              head_sha: context.payload.pull_request.head.sha,
-              status: 'completed',
-              conclusion: ok ? 'success' : 'failure',
-              output: {
-                title: ok ? 'Regra ok' : 'Regra falhou',
-                summary: ok ? 'registro Saiu/Quebrou/Tempo/Custo/Fonte: aprovada' : 'registro Saiu/Quebrou/Tempo/Custo/Fonte: reprovada (veja o log do job)',
-              },
-            });

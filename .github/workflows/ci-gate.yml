@@ -4,6 +4,11 @@ name: CI Gate
 # expected checks from .github/ci-gate.json on the base branch and fails
 # closed if an applicable check is missing, cancelled, timed out or failed.
 # It does not run tests or call Droid; droid-review keeps its own triggers.
+#
+# Autenticacao do check (PLANOIA-20): nao basta o nome. Cada check esperado
+# e vinculado ao workflow/evento que o produz (campos workflow/event ou app
+# no ci-gate.json, com defaults abaixo para bootstrap); check de outro
+# workflow ou de evento diferente e ignorado como se ausente.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -20,50 +25,82 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Caso de teste vermelho/verde do gate
+        run: node .github/scripts/test_ci_gate.js
       - name: Evaluate applicable checks
         uses: actions/github-script@v8
         with:
           script: |
-            const owner = context.repo.owner;
-            const repo = context.repo.repo;
-            const pr = context.payload.pull_request;
-            const sha = pr.head.sha;
-            const baseSha = pr.base.sha;
+            const DEFAULTS = {
+              'test (7.4)': { workflow: '.github/workflows/ci.yml', event: 'pull_request' },
+              'test (8.2)': { workflow: '.github/workflows/ci.yml', event: 'pull_request' },
+              'test (8.4)': { workflow: '.github/workflows/ci.yml', event: 'pull_request' },
+              'integration (7.4)': { workflow: '.github/workflows/ci.yml', event: 'pull_request' },
+              'integration (8.4)': { workflow: '.github/workflows/ci.yml', event: 'pull_request' },
+              'gitleaks': { workflow: '.github/workflows/secret-scan.yml', event: 'pull_request' },
+              'semgrep': { workflow: '.github/workflows/semgrep.yml', event: 'pull_request' },
+              'Semgrep OSS': { app: 'github-advanced-security' },
+              'regra-trailer-droid': { workflow: '.github/workflows/ci-regras.yml', event: 'pull_request_target' },
+              'regra-aceite-card': { workflow: '.github/workflows/ci-regras.yml', event: 'pull_request_target' },
+              'regra-fechamento': { workflow: '.github/workflows/ci-regras.yml', event: 'pull_request_target' },
+              'ci-minimo': { workflow: '.github/workflows/ci-minimo.yml', event: 'pull_request' },
+            };
 
-            async function readConfig(ref) {
-              try {
-                const { data } = await github.rest.repos.getContent({
-                  owner, repo, path: '.github/ci-gate.json', ref,
-                });
-                if (Array.isArray(data) || !data.content) return null;
-                return JSON.parse(Buffer.from(data.content, 'base64').toString('utf8'));
-              } catch (e) {
-                if (e.status === 404) return null;
-                throw e;
+            function bindingFor(exp) {
+              if (exp.app || exp.workflow) {
+                return { app: exp.app, workflow: exp.workflow, event: exp.event };
               }
+              return DEFAULTS[exp.name] || null;
             }
 
-            let cfg = await readConfig(baseSha);
-            if (!cfg) {
-              core.warning('ci-gate.json ausente na base; usando a cópia do PR apenas no bootstrap');
-              cfg = await readConfig(sha);
-            }
-            if (!cfg || !Array.isArray(cfg.checks) || cfg.checks.length === 0) {
-              core.setFailed('ci-gate.json ausente ou sem checks; gate falha fechado');
-              return;
+            async function getWorkflowRun(github, owner, repo, runId, cache) {
+              if (cache.has(runId)) return cache.get(runId);
+              let data = null;
+              try {
+                const res = await github.rest.actions.getWorkflowRun({
+                  owner, repo, run_id: Number(runId),
+                });
+                data = res && res.data ? res.data : null;
+              } catch (e) {
+                data = null;
+              }
+              cache.set(runId, data);
+              return data;
             }
 
-            const timeoutMs = (Number(cfg.timeout_minutes) || 45) * 60 * 1000;
-            const pollMs = (Number(cfg.poll_seconds) || 15) * 1000;
-            const started = Date.now();
-            let last = '';
+            async function isTrusted(run, exp, github, owner, repo, cache) {
+              const b = bindingFor(exp);
+              if (!b) return false;
+              const slug = run.app && run.app.slug;
+              if (b.app) return slug === b.app;
+              if (!b.workflow) return false;
+              if (slug !== 'github-actions') return false;
+              const m = /\/actions\/runs\/(\d+)\/job\//.exec(run.details_url || '');
+              if (!m) return false;
+              const wf = await getWorkflowRun(github, owner, repo, m[1], cache);
+              if (!wf) return false;
+              if (wf.path !== b.workflow) return false;
+              if (b.event && wf.event !== b.event) return false;
+              const full = wf.repository && wf.repository.full_name;
+              if (full && full !== `${owner}/${repo}`) return false;
+              return true;
+            }
 
-            while (true) {
+            async function evaluateOnce({ github, context, owner, repo, sha, cfg, wfCache }) {
               const runs = await github.paginate(github.rest.checks.listForRef, {
                 owner, repo, ref: sha, per_page: 100, filter: 'all',
               });
+              const expByName = new Map();
+              for (const exp of cfg.checks) expByName.set(exp.name, exp);
               const latest = new Map();
               for (const run of runs) {
+                const exp = expByName.get(run.name);
+                if (!exp) continue;
+                if (!(await isTrusted(run, exp, github, owner, repo, wfCache))) continue;
                 const prev = latest.get(run.name);
                 if (!prev || run.id > prev.id) latest.set(run.name, run);
               }
@@ -102,23 +139,70 @@ jobs:
                   failed = true;
                 }
               }
+              return { states, pending, failed };
+            }
 
-              const summary = states.join(' | ');
-              if (summary !== last) {
-                core.info(summary);
-                last = summary;
+            async function main() {
+              const owner = context.repo.owner;
+              const repo = context.repo.repo;
+              const pr = context.payload.pull_request;
+              const sha = pr.head.sha;
+              const baseSha = pr.base.sha;
+
+              async function readConfig(ref) {
+                try {
+                  const { data } = await github.rest.repos.getContent({
+                    owner, repo, path: '.github/ci-gate.json', ref,
+                  });
+                  if (Array.isArray(data) || !data.content) return null;
+                  return JSON.parse(Buffer.from(data.content, 'base64').toString('utf8'));
+                } catch (e) {
+                  if (e.status === 404) return null;
+                  throw e;
+                }
               }
-              if (failed) {
-                core.setFailed(`Gate reprovado: ${summary}`);
+
+              let cfg = await readConfig(baseSha);
+              if (!cfg) {
+                core.warning('ci-gate.json ausente na base; usando a cópia do PR apenas no bootstrap');
+                cfg = await readConfig(sha);
+              }
+              if (!cfg || !Array.isArray(cfg.checks) || cfg.checks.length === 0) {
+                core.setFailed('ci-gate.json ausente ou sem checks; gate falha fechado');
                 return;
               }
-              if (!pending) {
-                core.info(`Gate aprovado: ${summary}`);
-                return;
+
+              const timeoutMs = (Number(cfg.timeout_minutes) || 45) * 60 * 1000;
+              const pollMs = (Number(cfg.poll_seconds) || 15) * 1000;
+              const started = Date.now();
+              const wfCache = new Map();
+              let last = '';
+
+              while (true) {
+                const { states, pending, failed } = await evaluateOnce({
+                  github, context, owner, repo, sha, cfg, wfCache,
+                });
+                const summary = states.join(' | ');
+                if (summary !== last) {
+                  core.info(summary);
+                  last = summary;
+                }
+                if (failed) {
+                  core.setFailed(`Gate reprovado: ${summary}`);
+                  return;
+                }
+                if (!pending) {
+                  core.info(`Gate aprovado: ${summary}`);
+                  return;
+                }
+                if (Date.now() - started > timeoutMs) {
+                  core.setFailed(`Gate estourou ${Math.round(timeoutMs / 60000)} min: ${summary}`);
+                  return;
+                }
+                await new Promise((resolve) => setTimeout(resolve, pollMs));
               }
-              if (Date.now() - started > timeoutMs) {
-                core.setFailed(`Gate estourou ${Math.round(timeoutMs / 60000)} min: ${summary}`);
-                return;
-              }
-              await new Promise((resolve) => setTimeout(resolve, pollMs));
+            }
+
+            if (!(typeof process !== 'undefined' && process.env.CI_GATE_LIBRARY_ONLY)) {
+              await main();
             }
