@@ -7,19 +7,34 @@ a conexao ampla do OpenBot (Composio).
 """
 import json
 import os
+import re
 import urllib.error
 import urllib.request
 
-DEFAULT_BASE = "https://orbit.amicatek.app"
 API = "/api/public/v1"
-READ_SCOPES = ("tasks:read", "tasks:write")
+READ_SCOPES = ("tasks:read",)
+FIELD_LABEL = re.compile(r"^[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9 /_-]{0,40}:")
+
+
+def _config_defaults():
+    """Defaults derivados de .github/regras.json (fonte única)."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "regras.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+_DEFAULTS = _config_defaults()
+DEFAULT_BASE = _DEFAULTS.get("orbit_base_url", "")
 
 
 class OrbitError(RuntimeError):
     pass
 
 
-def _request(base, token, path, method="GET", body=None):
+def _request(base, token, path, method="GET"):
     if method != "GET":
         raise OrbitError("somente GET permitido pelo cliente de leitura restrita")
     if not token:
@@ -53,7 +68,7 @@ def read_card(base, token, workspace_id, project_id, task_id):
         raise OrbitError("token sem acesso ao workspace")
     grant = grants[0]
     scopes = grant.get("scopes") or []
-    if not any(s in scopes for s in READ_SCOPES):
+    if not all(s in scopes for s in READ_SCOPES):
         raise OrbitError("token sem tasks:read")
     if grant.get("project_ids") != [project_id]:
         raise OrbitError(f"token nao limitado ao projeto {project_id}: {grant.get('project_ids')}")
@@ -73,28 +88,37 @@ def acceptance_text(task):
     """Extrai o bloco de aceite da descricao do card.
 
     Aceita rotulo ou titulo 'Critério de aceite' (com ou sem dois-pontos,
-    negrito ou markdown) e o titulo de secao 'Aceite'.
+    negrito ou markdown) e o titulo de secao 'Aceite'. Titulos e rotulos
+    de campo encerram a secao mesmo antes de qualquer criterio.
     """
     desc = task.get("description") or ""
-    lines = desc.splitlines()
     out = []
     capture = False
-    for line in lines:
-        plain = line.replace("*", "")
-        is_heading = plain.lstrip().startswith("#")
-        plain = plain.lstrip("#").lstrip("-").lstrip(" ")
-        low = plain.strip().lower()
-        starts = low.startswith("critério de aceite") or low.startswith("criterio de aceite") or low == "aceite" or low.startswith("aceite:")
+    for line in desc.splitlines():
+        plain = line.replace("*", "").strip()
+        is_heading = plain.startswith("#")
+        content = plain.lstrip("#").strip()
+        low = content.lower()
+        starts = (low.startswith("critério de aceite") or low.startswith("criterio de aceite")
+                  or low == "aceite" or low.startswith("aceite:"))
         if starts:
             capture = True
-            rest = plain.split(":", 1)[1].strip() if ":" in plain else ""
+            rest = content.split(":", 1)[1].strip() if ":" in content else ""
             if rest:
                 out.append(rest)
             continue
-        if capture:
-            if not plain.strip() or (is_heading and out):
+        if not capture:
+            continue
+        if is_heading:
+            break
+        if not content:
+            if out:
                 break
-            out.append(plain.strip())
+            continue
+        is_bullet = content.startswith(("-", "*"))
+        if not is_bullet and FIELD_LABEL.match(content):
+            break
+        out.append(content.lstrip("-*").strip())
     return "\n".join(out).strip()
 
 
@@ -104,10 +128,10 @@ def read_acceptance(base, token, workspace_id, project_id, task_id):
 
 def main():
     import sys
-    base = os.environ.get("ORBIT_BASE_URL", DEFAULT_BASE)
+    base = os.environ.get("ORBIT_BASE_URL") or DEFAULT_BASE
     token = os.environ.get("ORBIT_READ_TOKEN", "")
-    ws = os.environ.get("ORBIT_WORKSPACE_ID", "01a231cb-ea97-721d-b9b2-e83e597f7034")
-    project = os.environ.get("ORBIT_PROJECT_ID", "01a28fb4-9c24-7161-bcd2-d4a2fc230f24")
+    ws = os.environ.get("ORBIT_WORKSPACE_ID") or _DEFAULTS["orbit_workspace_id"]
+    project = os.environ.get("ORBIT_PROJECT_ID") or _DEFAULTS["orbit_project_id"]
     task = sys.argv[1] if len(sys.argv) > 1 else "01a2c7e0-f6d3-75d4-bb35-1824dd7654b1"
     print(read_acceptance(base, token, ws, project, task))
 

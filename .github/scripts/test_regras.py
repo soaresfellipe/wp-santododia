@@ -2,7 +2,9 @@
 """Casos de teste vermelho/verde por check (PLANOIA-18)."""
 import os
 import sys
+import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import regras  # noqa: E402
@@ -122,6 +124,29 @@ class AceiteTests(unittest.TestCase):
         body = self.CARD + "Critério de aceite: espelho no PR\n"
         self.assertEqual(regras.evaluate_aceite(body, cfg, "", lambda c, t, i: ""), [])
 
+    def test_vermelho_acceptance_text_secao_vazia_nao_herda_titulo(self):
+        task = {"description": "## Critério de aceite\n## Contexto\ntexto"}
+        self.assertEqual(orbit_client.acceptance_text(task), "")
+
+    def test_vermelho_acceptance_text_secao_vazia_nao_herda_campo(self):
+        task = {"description": "## Critério de aceite\nContexto: nenhum"}
+        self.assertEqual(orbit_client.acceptance_text(task), "")
+
+    def test_verde_acceptance_text_linha_em_branco_antes_do_bullet(self):
+        task = {"description": "## Critério de aceite\n\n- o check falha quando falta o item.\n\nOutra seção"}
+        self.assertEqual(orbit_client.acceptance_text(task), "o check falha quando falta o item.")
+
+    def test_vermelho_espelho_nao_herda_titulo(self):
+        body = self.CARD + "Critério de aceite:\n\n## Contexto\ntexto\n"
+        self.assertTrue(regras.check_aceite(body, CFG))
+
+    def test_escopo_exige_tasks_read(self):
+        me = {"workspaces": [{"id": "ws", "scopes": ["tasks:write"], "project_ids": ["proj"]}]}
+        calls = [(200, me), (200, {"items": [{"id": "proj"}]}), (200, {"description": "ok"})]
+        with mock.patch.object(orbit_client, "_request", side_effect=calls):
+            with self.assertRaises(orbit_client.OrbitError):
+                orbit_client.read_card("https://orbit.example", "tok", "ws", "proj", "task")
+
     def test_acceptance_text_do_card(self):
         task = {"description": "## Critério de aceite\n- o check falha quando falta o item.\n\nOutra seção"}
         self.assertEqual(orbit_client.acceptance_text(task), "o check falha quando falta o item.")
@@ -157,6 +182,12 @@ class FechamentoTests(unittest.TestCase):
         extra = ("Fechamento:\nSaiu: x\nQuebrou: nada\nTempo: 1 min\n"
                  "Custo: não medido\nFonte: teste\n")
         self.assertEqual(regras.check_fechamento("Fecha PLANOIA-18\n", CFG, extra), [])
+
+    def test_verde_campo_longo_com_espacos_linear(self):
+        body = self.BASE + "Saiu: a" + " " * 30000 + "x\nQuebrou: nada\nTempo: 1 min\nCusto: não medido\nFonte: teste\n"
+        t0 = time.monotonic()
+        self.assertEqual(regras.check_fechamento(body, CFG), [])
+        self.assertLess(time.monotonic() - t0, 1.0)
 
     def test_verde_sem_fechamento(self):
         self.assertEqual(regras.check_fechamento("Card: PLANOIA-18\n", CFG), [])

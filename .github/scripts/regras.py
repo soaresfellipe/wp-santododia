@@ -85,7 +85,7 @@ def _has_aceite(text):
             s = nxt.replace("*", "").strip()
             if not s:
                 continue
-            if ACEITE_LABEL.match(s) or FIELD_LABEL.match(s):
+            if ACEITE_LABEL.match(s) or FIELD_LABEL.match(s) or s.startswith("#"):
                 break
             return True
     return False
@@ -122,7 +122,7 @@ def check_fechamento(body, cfg, extra=""):
             pat = re.compile(
                 r"(?im)^[ \t]*(?:[-*][ \t]*)?(?:\*\*)?"
                 + re.escape(field)
-                + r"(?:\*\*)?[ \t]*:[ \t]*(.*?)[ \t]*$"
+                + r"(?:\*\*)?[ \t]*:[ \t]*(.*)$"
             )
             m = pat.search(block)
             value = (m.group(1) if m else "").strip().strip("*").strip()
@@ -185,7 +185,7 @@ def fetch_commits():
 
 def _read_orbit_acceptance(cfg, token, card_id):
     return orbit_client.read_acceptance(
-        cfg.get("orbit_base_url", "https://orbit.amicatek.app"),
+        cfg["orbit_base_url"],
         token,
         cfg["orbit_workspace_id"],
         cfg["orbit_project_id"],
