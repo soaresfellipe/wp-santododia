@@ -4,7 +4,10 @@ name: Revisão Droid
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    # Sem `synchronize` (01/01/2027, consumo): a revisão roda na abertura e quando
+    # o PR sai de rascunho. Push posterior não é revisado; para pedir outra
+    # passada, converta o PR em rascunho e marque como pronto de novo.
+    types: [opened, reopened, ready_for_review]
 
 concurrency:
   group: droid-review-${{ github.event.pull_request.number }}
@@ -34,16 +37,16 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      - name: Droid CLI (v1.38.0 fixada, checksum verificado, dir local ao job)
+      - name: Droid CLI (v1.42.0 fixada, checksum verificado, dir local ao job)
         env:
-          DROID_VERSION: '1.38.0'
+          DROID_VERSION: "1.42.0"
         run: |
           set -euo pipefail
           case "$(uname -m)" in
             x86_64|amd64)
-              if grep -qi avx2 /proc/cpuinfo; then ARCH=x64; SHA=33667c61d99fbdd65246d1cb6fae5d4cff20a2e1fc274a142dcd4a60cefd63a8
-              else ARCH=x64-baseline; SHA=201531469c2b6dd866511698213b29f497195119d08027b2c947c765d9d744c9; fi ;;
-            arm64|aarch64) ARCH=arm64; SHA=f38ae6acf87bb07926520f6d68289c9bff74fc4f98fdb82e83e6f59d98d4d40e ;;
+              if grep -qi avx2 /proc/cpuinfo; then ARCH=x64; SHA=6e8bb71e50d5ebc6e0ee1899652b6d2e640ca8ce40bb775a1027fdbecfc67109
+              else ARCH=x64-baseline; SHA=73ad2e4eede34ac07c00be9f1b57d8aab29b629aa30ff49caaa85f6ca0d3e0e8; fi ;;
+            arm64|aarch64) ARCH=arm64; SHA=4be4ac5b6e216cdaf2db2aa487074ec2f632cb08aac214df6eb60b89034d2f10 ;;
             *) echo "arquitetura não suportada: $(uname -m)"; exit 1 ;;
           esac
           DST="$RUNNER_TEMP/droid-bin"; mkdir -p "$DST"
@@ -52,14 +55,14 @@ jobs:
           chmod +x "$DST/droid"
           "$DST/droid" --version
 
-      # A action v13 no modo dual (automatic_review + automatic_security_review)
+      # A action v14 no modo dual (automatic_review + automatic_security_review)
       # roda a segurança como subagent com model: inherit e ignora security_model:
       # o droid exec usa só review_model. Por isso as duas revisões são passos
-      # separados: código com gpt-6-luna max e segurança standalone com Mistral 5
-      # Flash max (candidatos + validador). A CLI 1.38.0 é necessária porque a
-      # versão anterior não conhece o id mistral-5-flash e cai no modelo padrão.
+      # separados: código com DeepSeek V4.1 Flash 1214 high e segurança standalone com Mistral 5
+      # Flash high (candidatos + validador). A CLI 1.42.0 é necessária porque o
+      # id deepseek-v4.1-flash-1214 exige >= 1.42.0.
       - name: Revisão de código (Droid)
-        uses: Factory-AI/droid-action@260eac443df653198ed70e9ea9d32980cfabde23 # v13
+        uses: Factory-AI/droid-action@035954f0d86a72304d87a75a8625aa34699e1274 # v14
         with:
           factory_api_key: ${{ secrets.FACTORY_API_KEY }}
           # Usa o binário verificado acima em vez do instalador curl | sh da action.
@@ -67,14 +70,14 @@ jobs:
           # Code review: modelo e esforço pedidos pelo Fellipe.
           automatic_review: true
           automatic_security_review: false
-          review_model: gpt-6-luna
-          reasoning_effort: max
+          review_model: deepseek-v4.1-flash-1214
+          reasoning_effort: high
           # Revisa também os PRs do Dependabot.
           allowed_bots: ${{ env.ALLOWED_BOTS }}
 
-      - name: Revisão de segurança (Droid, Mistral 5 Flash max)
+      - name: Revisão de segurança (Droid, Mistral 5 Flash high)
         if: ${{ !cancelled() }}
-        uses: Factory-AI/droid-action@260eac443df653198ed70e9ea9d32980cfabde23 # v13
+        uses: Factory-AI/droid-action@035954f0d86a72304d87a75a8625aa34699e1274 # v14
         with:
           factory_api_key: ${{ secrets.FACTORY_API_KEY }}
           # Usa o binário verificado acima em vez do instalador curl | sh da action.
@@ -85,10 +88,10 @@ jobs:
           security_model: mistral-5-flash
           # O validador da revisão de segurança standalone usa review_model.
           review_model: mistral-5-flash
-          reasoning_effort: max
+          reasoning_effort: high
           # Com security_model explícito, a action não repassa reasoning_effort no
-          # passe de candidatos; droid_args garante --reasoning-effort max.
-          droid_args: '--reasoning-effort max'
+          # passe de candidatos; droid_args garante --reasoning-effort high.
+          droid_args: '--reasoning-effort high'
           security_severity_threshold: medium
           security_block_on_critical: true
           # Revisa também os PRs do Dependabot.
