@@ -62,7 +62,7 @@ jobs:
       # Flash high (candidatos + validador). A CLI 1.42.0 é necessária porque o
       # id deepseek-v4.1-flash-1214 exige >= 1.42.0.
       - name: Revisão de código (Droid)
-        uses: Factory-AI/droid-action@035954f0d86a72304d87a75a8625aa34699e1274 # v14
+        uses: Factory-AI/droid-action@57bb2e3bbbd607ce18816537b8c00f40ed024b4e # v15.0.1
         with:
           factory_api_key: ${{ secrets.FACTORY_API_KEY }}
           # Usa o binário verificado acima em vez do instalador curl | sh da action.
@@ -77,7 +77,7 @@ jobs:
 
       - name: Revisão de segurança (Droid, Mistral 5 Flash high)
         if: ${{ !cancelled() }}
-        uses: Factory-AI/droid-action@035954f0d86a72304d87a75a8625aa34699e1274 # v14
+        uses: Factory-AI/droid-action@57bb2e3bbbd607ce18816537b8c00f40ed024b4e # v15.0.1
         with:
           factory_api_key: ${{ secrets.FACTORY_API_KEY }}
           # Usa o binário verificado acima em vez do instalador curl | sh da action.
