@@ -1,0 +1,22 @@
+name: CI Gate Test
+
+# Testes do avaliador do ci-gate. Rodam fora do job de enforcement (gate),
+# sem segredo e sem permissao de escrita; o gate so avalia os checks.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  gate-test:
+    name: gate-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Caso de teste vermelho/verde do gate
+        run: node .github/scripts/test_ci_gate.js

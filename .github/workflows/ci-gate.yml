@@ -4,6 +4,12 @@ name: CI Gate
 # expected checks from .github/ci-gate.json on the base branch and fails
 # closed if an applicable check is missing, cancelled, timed out or failed.
 # It does not run tests or call Droid; droid-review keeps its own triggers.
+#
+# Procedencia (PLANOIA-20): cada check e resolvido pela API de Actions, na
+# corrida de workflow ligada a este PR e head. Para workflows de
+# pull_request_target a definicao vem da base; para workflows de
+# pull_request o arquivo do workflow nao pode ter sido alterado no PR.
+# Check de job/API com o mesmo nome fora dessa corrida e ignorado.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -24,61 +30,109 @@ jobs:
         uses: actions/github-script@v8
         with:
           script: |
-            const owner = context.repo.owner;
-            const repo = context.repo.repo;
-            const pr = context.payload.pull_request;
-            const sha = pr.head.sha;
-            const baseSha = pr.base.sha;
+            const DEFAULTS = {
+              'test (7.4)': { workflow: '.github/workflows/ci.yml', event: 'pull_request' },
+              'test (8.2)': { workflow: '.github/workflows/ci.yml', event: 'pull_request' },
+              'test (8.4)': { workflow: '.github/workflows/ci.yml', event: 'pull_request' },
+              'integration (7.4)': { workflow: '.github/workflows/ci.yml', event: 'pull_request' },
+              'integration (8.4)': { workflow: '.github/workflows/ci.yml', event: 'pull_request' },
+              'gitleaks': { workflow: '.github/workflows/secret-scan.yml', event: 'pull_request' },
+              'semgrep': { workflow: '.github/workflows/semgrep.yml', event: 'pull_request' },
+              'Semgrep OSS': { app: 'github-advanced-security' },
+              'regra-trailer-droid': { workflow: '.github/workflows/ci-regras.yml', event: 'pull_request_target' },
+              'regra-aceite-card': { workflow: '.github/workflows/ci-regras.yml', event: 'pull_request_target' },
+              'regra-fechamento': { workflow: '.github/workflows/ci-regras.yml', event: 'pull_request_target' },
+            };
 
-            async function readConfig(ref) {
-              try {
-                const { data } = await github.rest.repos.getContent({
-                  owner, repo, path: '.github/ci-gate.json', ref,
+            function bindingFor(exp) {
+              if (exp.app || exp.workflow) {
+                return { app: exp.app, workflow: exp.workflow, event: exp.event };
+              }
+              return DEFAULTS[exp.name] || null;
+            }
+
+            async function listAllWorkflowRuns(github, owner, repo, workflowFile, event) {
+              const out = [];
+              for (let page = 1; page <= 10; page++) {
+                const res = await github.rest.actions.listWorkflowRuns({
+                  owner, repo, workflow_id: workflowFile, event, per_page: 100, page,
                 });
-                if (Array.isArray(data) || !data.content) return null;
-                return JSON.parse(Buffer.from(data.content, 'base64').toString('utf8'));
-              } catch (e) {
-                if (e.status === 404) return null;
-                throw e;
+                const batch = (res && res.data && res.data.workflow_runs) || [];
+                out.push(...batch);
+                if (batch.length < 100) break;
               }
+              return out;
             }
 
-            let cfg = await readConfig(baseSha);
-            if (!cfg) {
-              core.warning('ci-gate.json ausente na base; usando a cópia do PR apenas no bootstrap');
-              cfg = await readConfig(sha);
-            }
-            if (!cfg || !Array.isArray(cfg.checks) || cfg.checks.length === 0) {
-              core.setFailed('ci-gate.json ausente ou sem checks; gate falha fechado');
-              return;
+            async function listAllJobs(github, owner, repo, runId) {
+              const jobs = [];
+              for (let page = 1; page <= 10; page++) {
+                const res = await github.rest.actions.listJobsForWorkflowRun({
+                  owner, repo, run_id: runId, per_page: 100, page,
+                });
+                const batch = (res && res.data && res.data.jobs) || [];
+                jobs.push(...batch);
+                if (batch.length < 100) break;
+              }
+              return jobs;
             }
 
-            const timeoutMs = (Number(cfg.timeout_minutes) || 45) * 60 * 1000;
-            const pollMs = (Number(cfg.poll_seconds) || 15) * 1000;
-            const started = Date.now();
-            let last = '';
-
-            while (true) {
-              const runs = await github.paginate(github.rest.checks.listForRef, {
-                owner, repo, ref: sha, per_page: 100, filter: 'all',
+            async function workflowJobResult(github, owner, repo, exp, b, ctx) {
+              if (b.event !== 'pull_request_target' && ctx.changedFiles.has(b.workflow)) {
+                // O PR alterou o workflow: a corrida usaria a versao do PR.
+                return { missing: true };
+              }
+              const workflowFile = b.workflow.split('/').pop();
+              const runs = await listAllWorkflowRuns(github, owner, repo, workflowFile, b.event);
+              const candidates = runs.filter((run) => {
+                if (run.path !== b.workflow || run.event !== b.event) return false;
+                const prs = run.pull_requests || [];
+                const prMatch = prs.some((p) => p.number === ctx.prNumber);
+                const headMatch = run.head_sha === ctx.sha && run.head_branch === ctx.headRef;
+                return prMatch || headMatch;
               });
-              const latest = new Map();
-              for (const run of runs) {
-                const prev = latest.get(run.name);
-                if (!prev || run.id > prev.id) latest.set(run.name, run);
+              if (candidates.length === 0) return { missing: true };
+              candidates.sort((a, c) => c.id - a.id);
+              const run = candidates[0];
+              if (run.status !== 'completed') {
+                return { status: run.status, conclusion: null, pending: true };
               }
+              const jobs = await listAllJobs(github, owner, repo, run.id);
+              const job = jobs.find((j) => j.name === exp.name);
+              if (!job) return { missing: true };
+              if (job.status !== 'completed') {
+                return { status: job.status, conclusion: null, pending: true };
+              }
+              return { status: 'completed', conclusion: job.conclusion };
+            }
 
+            async function checkRunByApp(github, owner, repo, exp, b, ctx) {
+              const runs = await github.paginate(github.rest.checks.listForRef, {
+                owner, repo, ref: ctx.sha, per_page: 100, filter: 'all',
+              });
+              const matching = runs.filter((r) => r.name === exp.name && r.app && r.app.slug === b.app);
+              if (matching.length === 0) return { missing: true };
+              matching.sort((a, c) => c.id - a.id);
+              const run = matching[0];
+              return { status: run.status, conclusion: run.conclusion };
+            }
+
+            async function evaluateOnce({ github, owner, repo, sha, cfg, ctx }) {
               const states = [];
               let pending = false;
               let failed = false;
-
               for (const exp of cfg.checks) {
                 const name = exp.name;
                 const optional = exp.optional === true;
                 const allowSkipped = exp.allow_skipped === true;
-                const run = latest.get(name);
-
-                if (!run) {
+                const b = bindingFor(exp);
+                let r = { missing: true };
+                if (b && b.app) {
+                  r = await checkRunByApp(github, owner, repo, exp, b, ctx);
+                } else if (b && b.workflow) {
+                  r = await workflowJobResult(github, owner, repo, exp, b, ctx);
+                }
+                if (r.missing) {
                   if (optional) {
                     states.push(`${name}: optional ausente (ok)`);
                   } else {
@@ -87,38 +141,87 @@ jobs:
                   }
                   continue;
                 }
-                if (run.status !== 'completed') {
-                  states.push(`${name}: ${run.status}`);
+                if (r.pending || r.status !== 'completed') {
+                  states.push(`${name}: ${r.status || 'pending'}`);
                   pending = true;
                   continue;
                 }
-                const conclusion = run.conclusion;
-                if (conclusion === 'success') {
+                if (r.conclusion === 'success') {
                   states.push(`${name}: success`);
-                } else if (conclusion === 'skipped' && allowSkipped) {
+                } else if (r.conclusion === 'skipped' && allowSkipped) {
                   states.push(`${name}: skipped (permitido)`);
                 } else {
-                  states.push(`${name}: ${conclusion} (FALHA)`);
+                  states.push(`${name}: ${r.conclusion} (FALHA)`);
                   failed = true;
                 }
               }
-
-              const summary = states.join(' | ');
-              if (summary !== last) {
-                core.info(summary);
-                last = summary;
-              }
-              if (failed) {
-                core.setFailed(`Gate reprovado: ${summary}`);
-                return;
-              }
-              if (!pending) {
-                core.info(`Gate aprovado: ${summary}`);
-                return;
-              }
-              if (Date.now() - started > timeoutMs) {
-                core.setFailed(`Gate estourou ${Math.round(timeoutMs / 60000)} min: ${summary}`);
-                return;
-              }
-              await new Promise((resolve) => setTimeout(resolve, pollMs));
+              return { states, pending, failed };
             }
+
+            async function main() {
+              const owner = context.repo.owner;
+              const repo = context.repo.repo;
+              const pr = context.payload.pull_request;
+              const sha = pr.head.sha;
+              const baseSha = pr.base.sha;
+
+              async function readConfig(ref) {
+                try {
+                  const { data } = await github.rest.repos.getContent({
+                    owner, repo, path: '.github/ci-gate.json', ref,
+                  });
+                  if (Array.isArray(data) || !data.content) return null;
+                  return JSON.parse(Buffer.from(data.content, 'base64').toString('utf8'));
+                } catch (e) {
+                  if (e.status === 404) return null;
+                  throw e;
+                }
+              }
+
+              let cfg = await readConfig(baseSha);
+              if (!cfg) {
+                core.warning('ci-gate.json ausente na base; usando a cópia do PR apenas no bootstrap');
+                cfg = await readConfig(sha);
+              }
+              if (!cfg || !Array.isArray(cfg.checks) || cfg.checks.length === 0) {
+                core.setFailed('ci-gate.json ausente ou sem checks; gate falha fechado');
+                return;
+              }
+
+              const files = await github.paginate(github.rest.pulls.listFiles, {
+                owner, repo, pull_number: pr.number, per_page: 100,
+              });
+              const changedFiles = new Set(files.map((f) => f.filename));
+              const ctx = { sha, prNumber: pr.number, headRef: pr.head.ref, changedFiles };
+
+              const timeoutMs = (Number(cfg.timeout_minutes) || 45) * 60 * 1000;
+              const pollMs = (Number(cfg.poll_seconds) || 15) * 1000;
+              const started = Date.now();
+              let last = '';
+
+              while (true) {
+                const { states, pending, failed } = await evaluateOnce({
+                  github, owner, repo, sha, cfg, ctx,
+                });
+                const summary = states.join(' | ');
+                if (summary !== last) {
+                  core.info(summary);
+                  last = summary;
+                }
+                if (failed) {
+                  core.setFailed(`Gate reprovado: ${summary}`);
+                  return;
+                }
+                if (!pending) {
+                  core.info(`Gate aprovado: ${summary}`);
+                  return;
+                }
+                if (Date.now() - started > timeoutMs) {
+                  core.setFailed(`Gate estourou ${Math.round(timeoutMs / 60000)} min: ${summary}`);
+                  return;
+                }
+                await new Promise((resolve) => setTimeout(resolve, pollMs));
+              }
+            }
+
+            await main();

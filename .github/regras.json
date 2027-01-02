@@ -1,0 +1,18 @@
+{
+  "droid_name": "factory-droid[bot]",
+  "droid_email": "138933559+factory-droid[bot]@users.noreply.github.com",
+  "card_url_pattern": "https://orbit\\.amicatek\\.app/tasks/([0-9a-f-]{36})",
+  "card_id_pattern": "\\b(?:PLANOIA|INFRA|GEN|AMI)-\\d+\\b",
+  "closing_pattern": "(?im)^[ \\t]*(?:fecha|fechar|fechado|closes?|closed|fix(?:es|ed)?|resolves?|resolved)[ \\t]+(?:#[0-9]+|[A-Za-z][A-Za-z0-9_]*-[0-9]+|https?://\\S+)",
+  "closing_fields": [
+    "Saiu",
+    "Quebrou",
+    "Tempo",
+    "Custo",
+    "Fonte"
+  ],
+  "orbit_base_url": "https://orbit.amicatek.app",
+  "orbit_workspace_id": "01a231cb-ea97-721d-b9b2-e83e597f7034",
+  "orbit_project_id": "01a28fb4-9c24-7161-bcd2-d4a2fc230f24",
+  "orbit_required": true
+}
